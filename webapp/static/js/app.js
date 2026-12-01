@@ -275,6 +275,28 @@ async function loadHistoryDetails(runId) {
       )
     );
 
+    if (run.diagnosis) {
+      const diagnosis = run.diagnosis
+
+      const section = document.createElement("section")
+      section.className = "diagnosis-section"
+
+      section.appendChild(
+        createHistoryText("h4", "Vianmäärityksen yhteenveto")
+      )
+
+      const diagnosisStatus = createHistoryText(
+        "span",
+        diagnosis.status === "NO_FINDINGS"
+          ? "Ei havaintoja"
+          : diagnosis.status,
+        "history-status"
+      );
+
+      diagnosisStatus.dataset.status = diagnosis.status
+      section.appendChild(diagnosisStatus)
+    }
+
     // Käydään jokainen tulos läpi ja luodaan niistä html elementit
     for (const result of run.results) {
       const card = document.createElement("div");
@@ -491,6 +513,27 @@ function renderTestProgress(data) {
     row.append(name, state);
     testProgress.appendChild(row);
   });
+}
+
+// Näytetään diagnoosi testihistoriassa
+function appendDiagnosisList(container, title, items) {
+  if (!Array.isArray(items) || items.length === 0) {
+    return;
+  }
+
+  container.appendChild(
+    createHistoryText("strong", title)
+  )
+
+  const list = document.createElement("ul")
+
+  for (const item of items) {
+    list.appendChild(
+      createHistoryText("li", item)
+    );
+  }
+
+  container.appendChild(list)
 }
 
 // Näytetään valmiiden testien tulokset

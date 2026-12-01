@@ -64,6 +64,14 @@ def init_database():
             REFERENCES test_runs(run_id)
         );
 
+        CREATE TABLE IF NOT EXISTS diagnoses (
+          run_id TEXT PRIMARY KEY,
+          diagnosis_json TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          FOREIGN KEY (run_id)
+            REFERENCES test_runs(run_id)
+        );
+
         CREATE INDEX IF NOT EXISTS idx_runs_started
           ON test_runs(started_at);
 
@@ -351,3 +359,57 @@ def get_test_run(run_id):
       for row in result_rows
     ]
   }
+
+# Tallentaa testikerran diagnoosin tietokantaan
+def save_diagnosis(run_id, diagnosis):
+  init_database()
+
+  diagnosis_json = json.dumps(
+    diagnosis,
+    ensure_ascii=False
+  )
+
+  created_at = datetime.now().astimezone().isoformat()
+
+  with closing(sqlite3.connect(DATABASE_PATH)) as connection:
+    connection.execute("PRAGMA foreign_keys = ON")
+
+    with connection:
+      connection.execute(
+        """
+        INSERT INTO diagnoses (
+          run_id,
+          diagnosis_json,
+          created_at
+        )
+        VALUES (?, ?, ?)
+        ON CONFLICT(run_id) DO UPDATE SET
+          diagnosis_json = excluded.diagnosis_json,
+          created_at = excluded.created_at
+        """,
+        (
+          run_id,
+          diagnosis_json,
+          created_at
+        )
+      )
+    return run_id
+
+# Hakee testikerran diagnoosin tietokannasta
+def get_diagnosis(run_id):
+  init_database()
+
+  with closing(sqlite3.connect(DATABASE_PATH)) as connection:
+    row = connection.execute(
+      """
+      SELECT diagnosis_json
+      FROM diagnoses
+      WHERE run_id = ?
+      """,
+      (run_id,)
+    ).fetchone()
+
+  if row is None:
+    return None
+
+  return json.loads(row[0])

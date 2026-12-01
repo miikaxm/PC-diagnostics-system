@@ -24,6 +24,12 @@ from engine.database import (
 )
 
 from engine.inventory import collect_hardware_info
+from engine.diagnosis import analyze_test_run
+
+from engine.database import (
+  save_diagnosis,
+  get_diagnosis
+)
 
 app = Flask(__name__)
 
@@ -85,6 +91,21 @@ def execute_tests(selected_tests, run_id, timestamp, smart_device):
       "results": results
     }
 
+    try:
+      diagnosis = analyze_test_run(combined_run)
+
+    except Exception as error:
+      diagnosis = {
+        "run_id": run_id,
+        "status": "UNKNOWN",
+        "summary": (
+          f"Diagnoosin muodostaminen epäonnistui: {error}"
+        ),
+        "findings": []
+      }
+
+    combined_run["diagnosis"] = diagnosis
+
     # Tallennetaan tulokset yhteen JSON-tiedostoon
     filename = save_test_results(combined_run)
 
@@ -101,6 +122,11 @@ def execute_tests(selected_tests, run_id, timestamp, smart_device):
       save_test_run(
         combined_run,
         hardware_info=hardware_info
+      )
+
+      save_diagnosis(
+        run_id,
+        diagnosis
       )
 
     except Exception as error:
@@ -302,6 +328,11 @@ def get_history_details(run_id):
       return jsonify({
         "error": "Testikertaa ei löytynyt"
       }), 404
+
+    test_run["diagnosis"] = (
+      get_diagnosis(run_id)
+      or analyze_test_run(test_run)
+    )
 
     return jsonify(test_run)
 

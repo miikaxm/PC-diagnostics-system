@@ -8,6 +8,7 @@ def analyze_test_run(test_run):
 
     # Lista havaituista ongelmista ja toimenpiteistä
     findings = []
+    analyzed_tests = 0
 
     for result in results:
         if not isinstance(result, dict):
@@ -23,14 +24,27 @@ def analyze_test_run(test_run):
 
         # Tarkistetaan cpu rasitustestin tulokset
         if test_id == "cpu_stress":
+            analyzed_tests += 1
             findings.extend(
                 analyze_cpu_stress(status, message, details)
             )
 
         elif test_id == "memory_stress":
+            analyzed_tests += 1
             findings.extend(
                 analyze_memory_stress(status, message, details)
             )
+
+        if analyzed_tests == 0:
+            return {
+                "run_id": test_run.get("run_id"),
+                "status": "UNKNOWN",
+                "summary": (
+                    "Testikerta ei sisältänyt diagnoosimoottorin "
+                    "tukemia CPU- tai RAM- rasitustestejä."
+                ),
+                "findings": []
+            }
 
     # Tehdään yhteenveto havaintojen perusteella
     if any(item["severity"] == "FAIL" for item in findings):
@@ -60,6 +74,7 @@ def analyze_test_run(test_run):
 # cpu rasitustestin tulosten tarkistus
 def analyze_cpu_stress(status, message, details):
     findings = []
+    analyzed_tests = 0
 
     # Haetaan mittaustiedot
     exit_code = details.get("exit_code")
