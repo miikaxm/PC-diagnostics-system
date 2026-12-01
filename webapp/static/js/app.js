@@ -295,6 +295,38 @@ async function loadHistoryDetails(runId) {
 
       diagnosisStatus.dataset.status = diagnosis.status
       section.appendChild(diagnosisStatus)
+
+      section.appendChild(
+        createHistoryText("p", diagnosis.summary)
+      )
+
+      for (const finding of diagnosis.findings || []) {
+        const card = document.createElement("div")
+        card.className = "diagnosis-finding"
+
+        card.appendChild(
+          createHistoryText("h5", finding.title)
+        )
+
+        card.appendChild(
+          createHistoryText("p", finding.observation)
+        )
+
+        appendDiagnosisList(
+          card,
+          "Mahdolliset syyt",
+          finding.possible_causes
+        )
+
+        appendDiagnosisList(
+          card,
+          "Suositellut jatkotoimenpiteet",
+          finding.recommendations
+        )
+
+        section.appendChild(card)
+      }
+      historyDetailsContent.appendChild(section)
     }
 
     // Käydään jokainen tulos läpi ja luodaan niistä html elementit
