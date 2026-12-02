@@ -51,6 +51,8 @@ function selectAll() {
   });
 
   updateSmartVisibility()
+
+  smartDevice.value = "__all__"
 }
 
 // Tyhjennetään testien valinnat
@@ -60,6 +62,7 @@ function clearAll() {
   });
 
   updateSmartVisibility()
+  smartDevice.value = ""
 }
 
 // Haetaan valitut testit
@@ -428,6 +431,14 @@ async function loadSmartDisks() {
 
     smartDevice.appendChild(firstOption)
 
+    if (data.disks.length > 0) {
+      const allOption = document.createElement("option")
+      allOption.value = "__all__"
+      allOption.textContent = "Kaikki valittavissa olevat levyt"
+
+      smartDevice.appendChild(allOption)
+    }
+
     for (const disk of data.disks) {
       const option = document.createElement("option")
 
@@ -531,7 +542,7 @@ function renderTestProgress(data) {
 
     } else if (
       data.status === "running"
-      && data.current_test === testId
+      && index === data.completed
     ) {
       state.textContent = "Käynnissä";
 

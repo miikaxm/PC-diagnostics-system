@@ -82,6 +82,26 @@ def run_smart_test(device_path=None):
     ) or {}
 
     critical_warning = nvme_health.get("critical_warning")
+    ata_smart = data.get("ata_smart_attributes") or {}
+    ata_values = {}
+
+    for attribute in ata_smart.get("table") or []:
+      if not isinstance(attribute, dict):
+        continue
+
+      raw = attribute.get("raw") or {}
+
+      if isinstance(raw, dict):
+        ata_values[attribute.get("id")] = raw.get("value")
+
+    reallocated_sectors = ata_values.get(5)
+    pending_sectors = ata_values.get(197)
+    offline_uncorrectable = ata_values.get(198)
+
+    nvme_percentage_used = nvme_health.get("percentage_used")
+    nvme_media_errors = nvme_health.get("media_errors")
+    nvme_available_spare = nvme_health.get("available_spare")
+    nvme_spare_threshold = nvme_health.get("available_spare_threshold")
 
     # Täydennetään testin datalla tulosten tiedot
     result["details"] = {
@@ -91,6 +111,13 @@ def run_smart_test(device_path=None):
       "smart_passed": passed,
       "nvme_critical_warning": critical_warning,
       "smartctl_exit_code": exit_code,
+      "ata_reallocated_sectors": reallocated_sectors,
+      "ata_current_pending_sectors": pending_sectors,
+      "ata_offline_uncorrectable": offline_uncorrectable,
+      "nvme_percentage_used": nvme_percentage_used,
+      "nvme_media_errors": nvme_media_errors,
+      "nvme_available_spare": nvme_available_spare,
+      "nvme_available_spare_threshold": nvme_spare_threshold
     }
 
     # Exit koodin bitit 8 (SMART vika) ja 16 (prefail varoitus) tarkoittavat levyvikaa ilmoitetaan niistä tulokseen
@@ -111,10 +138,51 @@ def run_smart_test(device_path=None):
         "SMART-tietoja ei saatu luettua luotettavasti"
       )
 
+    # Tarkisteaan onko levyllä viallisia tai odottavia sektoreita
+    # Jos jokin arvoista on yli 0 niin varoitetaan siitä tuloksessa
+    elif any(
+      isinstance(value, int) and not isinstance(value, bool) and value > 0
+      for value in (
+        reallocated_sectors,
+        pending_sectors,
+        offline_uncorrectable
+      )
+    ):
+      result["status"] = "WARNING"
+      result["message"] = "Levyn SMART-arvoissa havaittiin sektorivirheitä"
+
+    # Tarkistetaan onko nvme levylle tallentunut mediavirheitä
+    # Jos virheiden määrä on yli 0 niin varoitetaan siitä tuloksessa
+    elif (
+      isinstance(nvme_media_errors, int)
+      and nvme_media_errors > 0
+    ):
+      result["status"] = "WARNING"
+      result["message"] = "NVME-levyn historiassa havaittiin mediavirheitä"
+
+    # Tarkistaan nvme ssd:n arvioitu kuluminen
+    # Jos kulumisarvio on 100% tai enemmän niin varoitetaan siitä tuloksessa
+    elif (
+      isinstance(nvme_percentage_used, int)
+      and nvme_percentage_used >= 100
+    ):
+      result["status"] = "WARNING"
+      result["message"] = "NVME-SSD:n ilmoitettu kulumisarvio on vähintään 100%"
+
+    # Tarkistaan nvme levyjen jäljellä oleva varakapasiteetti
+    # Jos varakapasiteetti on saavuttanut tai alittunut varoitusrajan niin varoitetaan siitä tuloksessa
+    elif (
+      isinstance(nvme_available_spare, int)
+      and isinstance(nvme_spare_threshold, int)
+      and nvme_available_spare <= nvme_spare_threshold
+    ):
+      result["status"] = "WARNING"
+      result["message"] = "NVME-levyn varakapasiteetti on saavuttanut varoitusrajan"
+
     # bitti 32 (aiemmin ylittynyt raja-arvo), 64 (virhelokimerkintä), 128 (jokin itsetestin virhe)
     elif exit_code & (32 | 64 | 128):
       result["status"] = "WARNING"
-      result["message"] = ("SMART-historiassa havaittiin varoituksia")
+      result["message"] = "SMART-historiassa havaittiin varoituksia"
 
     # Jos saadaan testin NVMe terveyden tiedoista jokin kriittinen varoitus niin varoitetaan siitä tuloksessa
     elif isinstance(critical_warning, int) and critical_warning != 0:

@@ -22,18 +22,36 @@ def analyze_test_run(test_run):
         if not isinstance(details, dict):
             details = {}
 
-        # Tarkistetaan cpu rasitustestin tulokset
+        # Jos testi on cpu rasitustesti niin tarkistetaan se
         if test_id == "cpu_stress":
             analyzed_tests += 1
             findings.extend(
                 analyze_cpu_stress(status, message, details)
             )
 
+        # Jos testi on muistin rasitustesti niin tarkistetaan se
         elif test_id == "memory_stress":
             analyzed_tests += 1
             findings.extend(
                 analyze_memory_stress(status, message, details)
             )
+
+        # Jos testi on smart levytesti niin tarkistetaan se
+        elif test_id in ("smart", "storage_smart"):
+            analyzed_tests += 1
+            smart_findings = analyze_smart(
+                status, message, details
+            )
+
+            device = details.get("device")
+
+            for finding in smart_findings:
+                if device:
+                    finding["title"] = (
+                        f'{finding["title"]} ({device})'
+                    )
+
+            findings.extend(smart_findings)
 
     if analyzed_tests == 0:
         return {
@@ -232,6 +250,347 @@ def analyze_memory_stress(status, message, details):
             ],
             "evidence": {
                 "test_details": details
+            }
+        })
+
+    return findings
+
+# Smart levytestin tulosten analysointi
+def analyze_smart(status, message, details):
+    findings = []
+
+    # Haetaan levyn SMART-tiedot
+    device = details.get("device")
+    model = details.get("model")
+    passed = details.get("smart_passed")
+    exit_code = details.get("smartctl_exit_code")
+    critical_warning = details.get("nvme_critical_warning")
+
+    # Tallennetaan diagnoosin perustana olevat mittaustiedot
+    evidence = {
+        "device": device,
+        "model": model,
+        "smart_passed": passed,
+        "smartctl_exit_code": exit_code,
+        "nvme_critical_warning": critical_warning
+    }
+
+    # Jos testi ilmoitti levyn tilan epäonnistuneeksi
+    if status == "FAIL":
+        findings.append({
+            "component": "Storage",
+            "severity": "FAIL",
+            "title": "Tallennuslevyn SMART-tarkistus epäonnistui",
+            "observation": message,
+            "possible_causes": [
+                "Levy on ilmoittanut heikentyneestä terveystilasta",
+                "Levyn SMART-arvot ovat ylittäneet virherajoja",
+                "Tallennuslaitteessa voi olla laitteistovika"
+            ],
+            "recommendations": [
+                "Ota tärkeistä tiedoista varmuuskopio",
+                "Tarkista levyn tarkemmat SMART-arvot",
+                "Vältä tarpeetonta levyn kuormittamista",
+                "Arvioi levyn vaihtamisen tarve"
+            ],
+            "evidence": evidence
+        })
+
+    # Jos testi ilmoitti varoituksia
+    elif status == "WARNING":
+        warnings = []
+
+        # Tarkistetaan NVME-levyn kriittinen varoitus
+        if (
+            isinstance(critical_warning, int)
+            and not isinstance(critical_warning, bool)
+            and critical_warning != 0
+        ):
+            warnings.append(
+                "NVMe-levy ilmoitti kriittisestä varoituksesta"
+            )
+
+        # Tarkistetaan SMART-historian virhebitit
+        if isinstance(exit_code, int) and exit_code >= 0:
+            if exit_code & 32:
+                warnings.append(
+                    "SMART-arvo on aiemmin ylittänyt raja-arvon"
+                )
+
+            if exit_code & 64:
+                warnings.append(
+                    "Levyn virhelokissa on virhemerkintöjä"
+                )
+
+            if exit_code & 128:
+                warnings.append(
+                    "Levyn itsetestihistoriassa on virhemerkintöjä"
+                )
+
+        # Käytetään alkuperäistä viestiä jos tarkempia tietoja ei löydy
+        observation = (
+            ". ".join(warnings)
+            if warnings else message
+        )
+
+        findings.append({
+            "component": "Storage",
+            "severity": "WARNING",
+            "title": "Tallennuslevyn SMART-tiedoissa havaittiin varoituksia",
+            "observation": observation,
+            "possible_causes": [
+                "Levyn aikaisemmat luku- tai kirjoitusvirheet",
+                "SSD-levyn kuluminen tai muu kuntoon liittyvä varoitus",
+                "Levyn aikaisemmin epäonnistunut itsetesti"
+            ],
+            "recommendations": [
+                "Varmista tärkeiden tietojen varmuuskopiointi",
+                "Tarkista SMART-arvot ja virhelokit",
+                "Seuraa muuttuuko virheiden määrä",
+                "Tee tarvittaessa lisädiagnostiikkaa"
+            ],
+            "evidence": evidence
+        })
+
+    # Jos SMART-tietoja ei saatu luettua luotettavasti
+    elif status == "UNKNOWN":
+        findings.append({
+            "component": "Storage",
+            "severity": "UNKNOWN",
+            "title": "Tallennuslevyn kuntoa ei voitu määrittää",
+            "observation": message,
+            "possible_causes": [
+                "SMART-tietojen lukemiseen ei ollut käyttöoikeuksia",
+                "Levy ei tue tarvittavia SMART-komentoja",
+                "Levyn tunnistaminen tai tietojen lukeminen epäonnistui"
+            ],
+            "recommendations": [
+                "Tarkista smartmontools-ohjelman toiminta",
+                "Tarkista SMART-testin käyttöoikeudet",
+                "Varmista että oikea tallennuslevy on valittu"
+            ],
+            "evidence": evidence
+        })
+
+    # Jos SMART-testi onnistui ja terveystila on hyväksytty
+    elif status == "PASS" and passed is True:
+        if (
+            isinstance(critical_warning, int)
+            and not isinstance(critical_warning, bool)
+            and critical_warning != 0
+        ):
+            findings.append({
+                "component": "Storage",
+                "severity": "WARNING",
+                "title": "SMART-tuloksen tiedoissa on ristiriita",
+                "observation": (
+                    "SMART-testi ilmoitti hyväksytyn tilan, mutta "
+                    "NVMe-levyltä löytyi kriittinen varoitus."
+                ),
+                "possible_causes": [
+                    "SMART-tuloksen tulkinnassa on ristiriita",
+                    "NVMe-levy ilmoittaa poikkeavasta terveystilasta"
+                ],
+                "recommendations": [
+                    "Tarkista NVMe-levyn tarkemmat SMART-tiedot",
+                    "Tarkista smartctl-ohjelman alkuperäinen tuloste"
+                ],
+                "evidence": evidence
+            })
+
+    # Jos testituloksen tilaa ei tunnisteta
+    else:
+        findings.append({
+            "component": "Storage",
+            "severity": "UNKNOWN",
+            "title": "SMART-tulosta ei voitu tulkita",
+            "observation": (
+                message or "SMART-testin terveystiedot ovat puutteelliset"
+            ),
+            "possible_causes": [
+                "SMART-testin palauttamat tiedot ovat puutteelliset",
+                "Testin tila ja terveystiedot eivät vastaa toisiaan"
+            ],
+            "recommendations": [
+                "Tarkista SMART-testin alkuperäiset tulostiedot"
+            ],
+            "evidence": evidence
+        })
+
+    metric_findings = analyze_smart_metrics(details)
+
+    # Poistetaan yleinen SMARt-varoitus jos tarkempi havainto löytyy
+    # Säilytetään yleinen varoitus jos SMART-historiassa on erillisiä virheitä
+    if status == "WARNING" and metric_findings:
+        history_warning = (
+            type(exit_code) is int
+            and exit_code >= 0
+            and bool(exit_code & (32 | 64 | 128))
+        )
+
+        if not history_warning:
+            findings = [
+                finding for finding in findings
+                if finding["title"] != "Tallennuslevyn SMART-tiedoissa havaittiin varoituksia"
+            ]
+
+    # Estetään saman NVMe varoituksen näyttäminen kahdesti
+    if any(
+        finding["title"] == "SMART-tuloksen tiedoissa on ristiriita"
+        for finding in findings
+    ):
+        metric_findings = [
+            finding for finding in metric_findings
+            if finding["title"] != "NVMe-levy ilmoittaa kriittisestä varoituksesta"
+        ]
+    findings.extend(metric_findings)
+
+    # Palautetaan havaitut ongelmat
+    return findings
+
+
+# SMART-mittausarvojen tarkempi analysointi
+def analyze_smart_metrics(details):
+    findings = []
+
+    # Tarkistetaan ATA-levyn sektorivirheet
+    sector_values = [
+        ("Uudelleensijoitetut sektorit", details.get("ata_reallocated_sectors")),
+        ("Odottavat sektorit", details.get("ata_current_pending_sectors")),
+        ("Korjaamattomat sektorivirheet", details.get("ata_offline_uncorrectable"))
+    ]
+
+    sector_issues = [
+        f"{name}: {value}"
+        for name, value in sector_values
+        if type(value) is int and value > 0
+    ]
+
+    if sector_issues:
+        findings.append({
+            "component": "Storage",
+            "severity": "WARNING",
+            "title": "Levyn sektorivirheissä havaittiin poikkeamia",
+            "observation": ". ".join(sector_issues),
+            "possible_causes": [
+                "Levyn tallennusmedian kuluminen tai vaurioituminen",
+                "Aikaisemmat luku- tai kirjoitusvirheet"
+            ],
+            "recommendations": [
+                "Varmuuskopioi tärkeät tiedot",
+                "Tarkista levyn SMART-arvot ja virhelokit",
+                "Seuraa sektorivirheiden määrän muutoksia",
+                "Harkitse levyn vaihtamista jos virheet lisääntyvät"
+            ],
+            "evidence": {
+                "reallocated_sectors": details.get("ata_reallocated_sectors"),
+                "pending_sectors": details.get("ata_current_pending_sectors"),
+                "offline_uncorrectable": details.get("ata_offline_uncorrectable")
+            }
+        })
+
+    # Tarkistetaan NVMe-levyn mediavirheiden määrä
+    media_errors = details.get("nvme_media_errors")
+
+    if type(media_errors) is int and media_errors > 0:
+        findings.append({
+            "component": "Storage",
+            "severity": "WARNING",
+            "title": "NVMe-levyllä on mediavirheitä",
+            "observation": (
+                f"Levyn historiassa on {media_errors} mediavirhettä."
+            ),
+            "possible_causes": [
+                "Tallennusmedian aikaisemmat virheet",
+                "Mahdollinen SSD:n toimintahäiriö"
+            ],
+            "recommendations": [
+                "Varmuuskopioi tärkeät tiedot",
+                "Tarkista levyn virhelokit",
+                "Seuraa lisääntyykö mediavirheiden määrä"
+            ],
+            "evidence": {
+                "nvme_media_errors": media_errors
+            }
+        })
+
+    # Tarkistetaan NVMe-SSD:n arvioitu kuluminen
+    percentage_used = details.get("nvme_percentage_used")
+
+    if type(percentage_used) is int and percentage_used >= 100:
+        findings.append({
+            "component": "Storage",
+            "severity": "WARNING",
+            "title": "NVMe-SSD:n arvioitu käyttöikä on kulunut",
+            "observation": (
+                f"SSD:n ilmoittama kulumisarvio on {percentage_used} %."
+            ),
+            "possible_causes": [
+                "SSD:n arvioitu kirjoituskestävyys on saavutettu"
+            ],
+            "recommendations": [
+                "Varmista tärkeiden tietojen varmuuskopiointi",
+                "Tarkista SSD:n muut SMART-arvot",
+                "Suunnittele levyn vaihtoa tarvittaessa"
+            ],
+            "evidence": {
+                "nvme_percentage_used": percentage_used
+            }
+        })
+
+    # Tarkistetaan NVMe-levyn jäljellä oleva varakapasiteetti
+    available_spare = details.get("nvme_available_spare")
+    spare_threshold = details.get("nvme_available_spare_threshold")
+
+    if (
+        type(available_spare) is int
+        and type(spare_threshold) is int
+        and available_spare <= spare_threshold
+    ):
+        findings.append({
+            "component": "Storage",
+            "severity": "WARNING",
+            "title": "NVMe-levyn varakapasiteetti on vähäinen",
+            "observation": (
+                f"Varakapasiteettia on {available_spare} %, "
+                f"varoitusraja on {spare_threshold} %."
+            ),
+            "possible_causes": [
+                "SSD:n käytettävissä oleva varakapasiteetti on vähentynyt"
+            ],
+            "recommendations": [
+                "Varmuuskopioi tärkeät tiedot",
+                "Tarkista SSD:n muut terveystiedot",
+                "Arvioi SSD:n vaihtamisen tarve"
+            ],
+            "evidence": {
+                "available_spare": available_spare,
+                "spare_threshold": spare_threshold
+            }
+        })
+
+    # Tarkistetaan NVMe-levyn kriittinen varoitus
+    critical_warning = details.get("nvme_critical_warning")
+
+    if type(critical_warning) is int and critical_warning != 0:
+        findings.append({
+            "component": "Storage",
+            "severity": "WARNING",
+            "title": "NVMe-levy ilmoittaa kriittisestä varoituksesta",
+            "observation": (
+                f"NVMe Critical Warning -arvo on {critical_warning}."
+            ),
+            "possible_causes": [
+                "Levyn terveystiedoissa on kriittinen varoitus",
+                "Mahdollinen lämpötila-, kapasiteetti- tai luotettavuusongelma"
+            ],
+            "recommendations": [
+                "Varmuuskopioi tärkeät tiedot",
+                "Tarkista NVMe-levyn tarkemmat SMART-tiedot",
+                "Selvitä kriittisen varoituksen tarkempi syy"
+            ],
+            "evidence": {
+                "nvme_critical_warning": critical_warning
             }
         })
 

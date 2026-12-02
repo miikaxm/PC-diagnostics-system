@@ -62,21 +62,72 @@ test_state = {
 # Estää sen että testejä ei voida ajaa samaan aikaan
 state_lock = threading.Lock()
 
+def build_test_jobs(selected_tests, smart_device):
+  # Muodostetaan jokaiselle testille oma suoritettava työ
+  jobs = []
+  disk_ids = []
 
-def execute_tests(selected_tests, run_id, timestamp, smart_device):
+  # Jos SMART-testi on valittu niin selvitetään testattavat levyt
+  if "smart" in selected_tests:
+    if smart_device == "__all__":
+      # Haetaan kaikki sallitut levyt
+      disks = list_smart_disks()
+
+      for disk in disks:
+        if disk.get("id"):
+          selected_disk = get_selected_disk(disk["id"])
+          disk_ids.append(selected_disk["id"])
+
+      disk_ids = list(dict.fromkeys(disk_ids))
+
+    elif smart_device:
+      selected_disk = get_selected_disk(smart_device)
+      disk_ids = [selected_disk["id"]]
+
+    if not disk_ids:
+      raise ValueError("SMART-testille ei löytynyt valittuja levyjä")
+
+  # Muut testit suoritetaan kerran ja SMART jokaiselle levylle
+  for test_name in selected_tests:
+    if test_name == "smart":
+      for disk_id in disk_ids:
+        jobs.append((test_name, disk_id))
+      else:
+        jobs.append((test_name, None))
+
+  return jobs
+
+def execute_tests(test_jobs, run_id, timestamp):
   # Lista testien tuloksille
   results = []
 
   try:
     # Käydään käyttäjän valitsemat testit läpi
-    for test_name in selected_tests:
+    for test_name, disk_id in test_jobs:
 
       # Päivitetään parhaillaan suoritettava testi
       with state_lock:
         test_state["current_test"] = test_name
 
       # Suoritetaan testi lukituksen ulkopuolella
-      test_run = run_tests([test_name], smart_device=smart_device)
+      test_run = run_tests([test_name], smart_device=disk_id)
+
+      # Tallennetaan SMART-tulokseen tieto testatusta levystä
+      if test_name == "smart":
+        for result in test_run["results"]:
+          details = result.get("details")
+
+          if not isinstance(details, dict):
+            details = {}
+
+          details.setdefault("device", disk_id)
+          result["details"] = details
+
+          result["test_name"] = (
+            f'{result.get("test_name", "Storage SMART Health")} '
+            f'({disk_id})'
+          )
+
       results.extend(test_run["results"])
 
       # Päivitetään valmistuneiden testien määrä
@@ -165,6 +216,7 @@ def index():
   return render_template("index.html", tests=tests)
 
 
+
 @app.route("/api/start", methods=["POST"])
 def start_tests():
   # Käynnistää testit jotka käyttjä valitsee
@@ -199,20 +251,21 @@ def start_tests():
   smart_device = None
 
   if "smart" in selected:
-    try:
-      selected_disk = get_selected_disk(data.get("smart_device"))
+    smart_device = data.get("smart_device")
 
-      smart_device = selected_disk["id"]
+  # Muodostetaan testit ja SMART-testin levykohtaiset suoritukset
+  try:
+    test_jobs = build_test_jobs(selected, smart_device)
 
-    except ValueError as error:
-      return jsonify({
-        "error": str(error)
-      }), 400
+  except ValueError as error:
+    return jsonify({
+      "error": str(error)
+    }), 400
 
-    except Exception as error:
-      return jsonify({
-        "error": f"Levyjen tunnistus epäonnistui: {error}"
-      }), 503
+  except (OSError, RuntimeError) as error:
+    return jsonify({
+      "error": f"Levyjen tunnistus epäonnistui: {error}"
+    }), 503
 
   with state_lock:
     if test_state["status"] == "running":
@@ -223,10 +276,12 @@ def start_tests():
     # Alustetaan uuden testiajon tiedot
     test_state.update({
       "status": "running",
-      "selected_tests": selected,
+      "selected_tests": [
+        name for name, disk_id in test_jobs
+      ],
       "current_test": None,
       "completed": 0,
-      "total": len(selected),
+      "total": len(test_jobs),
       "results": [],
       "run_id": run_id,
       "saved_file": None,
@@ -238,7 +293,7 @@ def start_tests():
     # suoritetaan testi erillisessä säikeessä
     worker = threading.Thread(
       target=execute_tests,
-      args=(selected, run_id, timestamp, smart_device),
+      args=(test_jobs, run_id, timestamp),
       daemon=True
     )
 
@@ -248,7 +303,6 @@ def start_tests():
     "message": "Testit käynnistetty",
     "run_id": run_id
   }), 202
-
 
 @app.route("/api/status")
 def get_status():
