@@ -80,7 +80,7 @@ def list_smart_disks():
       "--paths",
       "--tree",
       "--output",
-      "NAME,TYPE,MODEL,SIZE,TRAN,MOUNTPOINTS"
+      "NAME,TYPE,MODEL,SIZE,TRAN,MOUNTPOINTS,MAJ:MIN"
     ],
     capture_output=True,
     text=True,
@@ -92,8 +92,17 @@ def list_smart_disks():
   devices = data.get("blockdevices", [])
 
   # jos debian juuriosiota ei tunnisteta niin levyvalinta estetään turvallisuussyistä
-  if not any(
-    has_root_mount(device)
+  root_device_id = subprocess.run(
+    ["findmnt", "-n", "-o", "MAJ:MIN", "--target", "/"],
+    capture_output=True,
+    text=True,
+    timeout=10,
+    check=True
+  ).stdout.strip()
+
+  if not root_device_id or not any(
+    device.get("type") == "disk"
+    and has_root_device(device, root_device_id)
     for device in devices
   ):
     raise RuntimeError(
@@ -107,7 +116,10 @@ def list_smart_disks():
       continue
 
     # ohitetaan debianin käynnistyslevy
-    if has_protected_mount(device):
+    if (
+      has_protected_mount(device)
+      or has_root_device(device, root_device_id)
+    ):
       continue
 
     device_path = device.get("name")
@@ -143,6 +155,18 @@ def has_root_mount(device):
     has_root_mount(child)
     for child in device.get("children", [])
   )
+
+def has_root_device(device, root_device_id):
+  # Tarkistetaan vastaako laitteen id debianin juuriosiota
+  if device.get("maj:min") == root_device_id:
+    return True
+
+  # tarkistetaan myös levyn mahdolliset osiot ja alilaitteet
+  for child in device.get("children") or []:
+    if has_root_device(child, root_device_id):
+      return True
+
+  return False
 
 def get_selected_disk(device_id):
   # Selaimesta saatu tunniste hyväksytään vain jos se löytyy levylistasta
