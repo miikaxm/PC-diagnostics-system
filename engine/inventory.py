@@ -97,9 +97,48 @@ def get_network_info():
 def get_battery_info():
   battery = psutil.sensors_battery()
 
-  # Jos akkua ei havaittua palautetaan arvoksi None
+  # Jos akku tunnistetaan niin palautetaan sen tiedot
+  if battery is not None:
+    return {
+      "detected": True,
+      "percent": battery.percent,
+      "plugged": battery.power_plugged,
+      "source": "psutil"
+    }
+
+  # Tarkistetaan linuxissa akun tiedot myös järjestelmän tiedostoista
+  if platform.system() == "Linux":
+    power_folder = Path("/sys/class/power_supply")
+
+    if power_folder.is_dir():
+      for device in power_folder.iterdir():
+        # Varmistetaan että kysessä on oikeasti akku
+        device_type = read_linux_file(device / "type")
+
+        if device_type != "Battery":
+          continue
+
+        # Haetaan akun varaustaso ja tila
+        capacity = read_linux_file(device / "capacity")
+        status = read_linux_file(device / "status")
+
+        try:
+          percent = int(capacity) if capacity is not None else None
+        except ValueError:
+          percent = None
+
+        return {
+          "detected": True,
+          "percent": percent,
+          "plugged": status in ("Charging", "Full", "Not charging"),
+          "status": status,
+          "source": "sysfs"
+        }
+
   return {
-    "detected": True if battery else None
+    "detected": None,
+    "percent": None,
+    "plugged": None,
   }
 
 # Tarkemmat laitetiedot linux komentojen avulla
