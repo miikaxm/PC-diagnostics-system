@@ -772,6 +772,31 @@ async function loadHardwareInfo() {
       hardwareInfo.appendChild(row);
     }
 
+    // Haetaan akun tiedot
+    const battery = data.battery || {}
+
+    // Muodostetaan akun tiedot
+    const batteryDetails = [
+      ["Akku: ", battery.detected === true
+        ? `Tunnistettu (${battery.percent})`
+        : "Ei tunnistettu"]
+    ]
+
+    // Lisätään akun tiedot käyttöliittymään
+    for (const [name, value] of batteryDetails) {
+      const row = document.createElement("div")
+      row.className = "hardware-row"
+
+      const label = document.createElement("strong")
+      label.textContent = name
+
+      const information = document.createElement("span")
+      information.textContent = value
+
+      row.append(label, information)
+      hardwareInfo.appendChild(row)
+    }
+
   } catch (error) {
     hardwareInfo.textContent = error.message;
   }
