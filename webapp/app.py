@@ -73,16 +73,27 @@ def build_test_jobs(selected_tests, smart_device):
       # Haetaan kaikki sallitut levyt
       disks = list_smart_disks()
 
+      # Käydään läpi levyt ja lisätään niiden id:t listaan
       for disk in disks:
-        if disk.get("id"):
-          selected_disk = get_selected_disk(disk["id"])
-          disk_ids.append(selected_disk["id"])
+        disk_id = disk.get("id")
 
+        # Jos levyltä ei löydy id:tä niin ohitetaan se
+        if not disk_id:
+          continue
+        
+        # Haetaan valittu levy ja sen id
+        selected_disk = get_selected_disk(disk_id)
+        selected_id = selected_disk.get("id")
+
+        if selected_id:
+          disk_ids.append(selected_id)
+
+      # Poistetaan mahdolliset kaksoisvalinnat
       disk_ids = list(dict.fromkeys(disk_ids))
 
     elif smart_device:
       selected_disk = get_selected_disk(smart_device)
-      disk_ids = [selected_disk["id"]]
+      selected_id = selected_disk.get("id")
 
     if not disk_ids:
       raise ValueError("SMART-testille ei löytynyt valittuja levyjä")
@@ -92,8 +103,8 @@ def build_test_jobs(selected_tests, smart_device):
     if test_name == "smart":
       for disk_id in disk_ids:
         jobs.append((test_name, disk_id))
-      else:
-        jobs.append((test_name, None))
+    else:
+      jobs.append((test_name, None))
 
   return jobs
 
@@ -219,7 +230,7 @@ def index():
 
 @app.route("/api/start", methods=["POST"])
 def start_tests():
-  # Käynnistää testit jotka käyttjä valitsee
+  # Käynnistää testit jotka käyttäjä valitsee
   data = request.get_json(silent=True)
 
   if not isinstance(data, dict):
@@ -231,10 +242,10 @@ def start_tests():
 
   if not isinstance(selected, list) or not selected:
     return jsonify({
-      "error": "Valitse vähintääb yksi testi."
+      "error": "Valitse vähintään yksi testi."
     }), 400
 
-  # Hyväkhsytään vain testien oikeat nimet
+  # Hyväksytään vain testien oikeat nimet
   if any(
     not isinstance(name, str) or name not in TESTS
     for name in selected
