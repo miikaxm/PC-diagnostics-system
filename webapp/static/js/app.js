@@ -515,8 +515,6 @@ async function startTests() {
 }
 
 // Näytetään yksittäisten testien eteneminen
-
- // Näytetään yksittäisten testien eteneminen
 function renderTestProgress(data) {
   testProgress.replaceChildren();
 
@@ -635,14 +633,31 @@ async function updateStatus() {
     progressText.textContent =
       `${data.completed} / ${data.total} testiä valmis `
       + `(${percentage} %)`;
+    
+    // Näytetään muistitestin oma eteneminen
+    if (data.current_test === "memory_stress" && data.current_progress) {
+      const progress = data.current_progress
+
+      currentTestText.textContent = "RAM-muistitesti: " + progress.message
+      progressText.textContent = `Muistitesti: ${progress.loops_completed} / ` + `${progress.loops_total} kierrosta (${progress.percent} %)`
+
+      progressBar.style.width = progress.percent + "%"
+
+      progressContainer.setAttribute("aria-valuenow", String(progress.percent))
+    }
 
     // Päivitetään koko testiajon tila
     if (data.status === "running") {
       statusText.textContent = "Testejä suoritetaan...";
 
-      currentTestText.textContent = data.current_test
-        ? "Käynnissä: " + getTestName(data.current_test)
-        : "Valmistellaan testejä...";
+      if (
+        data.current_test !== "memory_stress"
+        || !data.current_progress
+      ) {
+        currentTestText.textContent = data.current_test
+          ? "Käynnissä: " + getTestName(data.current_test)
+          : "Valmistellaan testejä...";
+      }
 
     } else if (data.status === "finished") {
       statusText.textContent =

@@ -20,7 +20,7 @@ TESTS = {
 }
 
 # Testien ajo
-def run_tests(selected_tests=None, smart_device=None):
+def run_tests(selected_tests=None, smart_device=None, progress_callback=None):
   if selected_tests is None:
     selected_tests = []
 
@@ -47,6 +47,8 @@ def run_tests(selected_tests=None, smart_device=None):
     try:
       if test_name == "smart":
         result = test_function(device_path=smart_device)
+      elif test_name == "memory_stress":
+        result = test_function(progress_callback=progress_callback)
       else:
         result = test_function()
 

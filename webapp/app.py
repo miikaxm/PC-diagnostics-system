@@ -49,6 +49,7 @@ test_state = {
   "status": "idle",
   "selected_tests": [],
   "current_test": None,
+  "current_progress": None,
   "completed": 0,
   "total": 0,
   "results": [],
@@ -95,6 +96,9 @@ def build_test_jobs(selected_tests, smart_device):
       selected_disk = get_selected_disk(smart_device)
       selected_id = selected_disk.get("id")
 
+      if selected_id:
+        disk_ids.append(selected_id)
+
     if not disk_ids:
       raise ValueError("SMART-testille ei löytynyt valittuja levyjä")
 
@@ -119,9 +123,15 @@ def execute_tests(test_jobs, run_id, timestamp):
       # Päivitetään parhaillaan suoritettava testi
       with state_lock:
         test_state["current_test"] = test_name
+        test_state["current_progress"] = None
+
+      # Päivitetään testin etenemistiedot
+      def update_progress(progress):
+        with state_lock:
+          test_state["current_progress"] = progress
 
       # Suoritetaan testi lukituksen ulkopuolella
-      test_run = run_tests([test_name], smart_device=disk_id)
+      test_run = run_tests([test_name], smart_device=disk_id, progress_callback=update_progress if test_name == "memory_stress" else None)
 
       # Tallennetaan SMART-tulokseen tieto testatusta levystä
       if test_name == "smart":
@@ -145,6 +155,7 @@ def execute_tests(test_jobs, run_id, timestamp):
       with state_lock:
         test_state["results"] = list(results)
         test_state["completed"] += 1
+        test_state["current_progress"] = None
 
     # Yhdistetään kaikkien testien tulokset
     combined_run = {
@@ -201,6 +212,7 @@ def execute_tests(test_jobs, run_id, timestamp):
     with state_lock:
       test_state["status"] = "finished"
       test_state["current_test"] = None
+      test_state["current_progress"] = None
       test_state["saved_file"] = str(filename)
       test_state["database_saved"] = database_error is None
       test_state["database_error"] = database_error
@@ -210,6 +222,7 @@ def execute_tests(test_jobs, run_id, timestamp):
     with state_lock:
       test_state["status"] = "error"
       test_state["current_test"] = None
+      test_state["current_progress"] = None
       test_state["error"] = str(error)
 
 
@@ -291,6 +304,7 @@ def start_tests():
         name for name, disk_id in test_jobs
       ],
       "current_test": None,
+      "current_progress": None,
       "completed": 0,
       "total": len(test_jobs),
       "results": [],
@@ -323,6 +337,7 @@ def get_status():
       "status": test_state["status"],
       "selected_tests": list(test_state["selected_tests"]),
       "current_test": test_state["current_test"],
+      "current_progress": test_state["current_progress"],
       "completed": test_state["completed"],
       "total": test_state["total"],
       "results": list(test_state["results"]),
