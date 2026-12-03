@@ -91,6 +91,7 @@ def list_smart_disks():
   data = json.loads(completed.stdout)
   devices = data.get("blockdevices", [])
 
+  
   # jos debian juuriosiota ei tunnisteta niin levyvalinta estetään turvallisuussyistä
   root_device_id = subprocess.run(
     ["findmnt", "-n", "-o", "MAJ:MIN", "--target", "/"],
@@ -100,13 +101,22 @@ def list_smart_disks():
     check=True
   ).stdout.strip()
 
-  if not root_device_id or not any(
+  root_found = any(
     device.get("type") == "disk"
     and has_root_device(device, root_device_id)
     for device in devices
-  ):
+  )
+
+  # Jos juuriosiota ei löydy niin varmistetaan että USB-levy tunnistetaan
+  usb_found = any(
+    device.get("type") == "disk"
+    and device.get("tran") == "usb"
+    for device in devices
+  )
+
+  if not root_found and not usb_found:
     raise RuntimeError(
-      "Debianin käynnistyslevyä ei voitu tunnistaa"
+      "Debianin käynnistyslevyä ei voitu tunnistaa turvallisesti"
     )
 
   disks = []
@@ -119,6 +129,7 @@ def list_smart_disks():
     if (
       has_protected_mount(device)
       or has_root_device(device, root_device_id)
+      or device.get("tran") == "usb"
     ):
       continue
 
