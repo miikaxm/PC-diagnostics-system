@@ -59,7 +59,7 @@ def analyze_test_run(test_run):
             "status": "UNKNOWN",
             "summary": (
                 "Testikerta ei sisältänyt diagnoosimoottorin "
-                "tukemia CPU- tai RAM- rasitustestejä."
+                "tukemia testejä."
             ),
             "findings": []
         }
