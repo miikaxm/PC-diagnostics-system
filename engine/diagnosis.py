@@ -36,6 +36,20 @@ def analyze_test_run(test_run):
                 analyze_memory_stress(status, message, details)
             )
 
+        # Jos testi on lämpötilatesti niin tarkistetaan se
+        elif test_id == "temperature":
+            analyzed_tests += 1
+            findings.extend(
+                analyze_temperature(status, message, details)
+            )
+
+        # GPU testin tulosten analysointi
+        elif test_id == "gpu_stress":
+            analyzed_tests += 1
+            findings.extend(
+                analyze_gpu_stress(status, message, details)
+            )
+
         # Jos testi on smart levytesti niin tarkistetaan se
         elif test_id in ("smart", "storage_smart"):
             analyzed_tests += 1
@@ -297,6 +311,247 @@ def analyze_cpu_stress(status, message, details):
             finding["evidence"]["thermal_throttling_changes"] = (
                 thermal_throttling_changes
             )
+
+    return findings
+
+# GPU testin tulosten analysointi
+def analyze_gpu_stress(status, message, details):
+    findings = []
+
+    renderer = details.get("renderer")
+    opengl_version = details.get("opengl_version")
+    score = details.get("score")
+    exit_code = details.get("exit_code")
+    duration = details.get("duration_seconds")
+    tool = details.get("tool")
+
+    # Tarkistetaan että renderöijän tiedot ovat kelvollisia
+    if not isinstance(renderer, str):
+        renderer = None
+
+    # Ohjelmistopohjainen renderöinti ei testaa varsinaista GPU:TA
+    software_renderers = (
+        "llvmpipe",
+        "softpipe",
+        "software rasterizer",
+        "swrast"
+    )
+
+    is_software_renderer = (
+        renderer is not None
+        and any(
+            name in renderer.lower()
+            for name in software_renderers
+        )
+    )
+
+    evidence = {
+        "renderer": renderer,
+        "opengl_version": opengl_version,
+        "score": score,
+        "exit_code": exit_code,
+        "duration_seconds": duration,
+        "tool": tool
+    }
+
+    # Testi on läpäisty eikä ongelmia havaittu
+    if status == "PASS":
+        return findings
+
+    # Varsinainen gpu-testin epäonnistuminen
+    if status == "FAIL":
+        findings.append({
+            "component": "GPU",
+            "severity": "FAIL",
+            "title": "GPU-testi epäonnistui",
+            "observation": message,
+            "possible_causes": [
+                "Näytönohjaimen toiminnassa voi olla ongelma",
+                "Grafiikka-ajurissa voi olla virhe",
+                "GPU:n laitteistokiihdytys ei välttämättä toimi oikein"
+            ],
+            "recommendations": [
+                "Tarkista näytönohjaimen ja ajurin toiminta",
+                "Tarkista järjestelmän virheilmoitukset",
+                "Toista GPU-testi ongelman selvittämisen jälkeen"
+            ],
+            "evidence": evidence
+        })
+
+    # Ohjelmistopohjainen renderöinti
+    elif is_software_renderer:
+        findings.append({
+            "component": "GPU",
+            "severity": "UNKNOWN",
+            "title": "GPU-laitteistokiihdytystä ei käytetty",
+            "observation": (
+                "Grafiikka renderöitiin ohjelmistopohjaisesti. "
+                "GPU:n varsinaista suorituskykyä ei voitu arvioida."
+            ),
+            "possible_causes": [
+                "Näytönohjaimen ajuri ei ole käytössä",
+                "Grafiikka renderöidään ohjelmistolla",
+                "GPU:n laitteistokiihdytys ei ole käytettävissä"
+            ],
+            "recommendations": [
+                "Tarkista näytönohjaimen ajurin asennus",
+                "Tarkista OpenGL-laitteistokiihdytyksen toiminta",
+                "Suorita GPU-testi uudelleen"
+            ],
+            "evidence": evidence
+        })
+
+    # Testi ei valmistunut normaalisti tai tuloksia ei voitu arvioida
+    else:
+        findings.append({
+            "component": "GPU",
+            "severity": "UNKNOWN",
+            "title": "GPU:n toimintaa ei voitu varmistaa",
+            "observation": message,
+            "possible_causes": [
+                "Grafiikkatestin suorittaminen epäonnistui",
+                "Näyttöistunnossa tai grafiikka-ajurissa voi olla ongelma",
+                "GPU-testin tuloksia ei saatu riittävästi"
+            ],
+            "recommendations": [
+                "Tarkista grafiikka-ajurin toiminta",
+                "Varmista että näyttöistunto on käytettävissä",
+                "Tarkista GPU-testin tuloste ja suorita testi uudelleen"
+            ],
+            "evidence": evidence
+        })
+        
+    return findings
+
+# Lämpötilatestin tulosten analysointi
+def analyze_temperature(status, message, details):
+    findings = []
+
+    # Haetaan lämpötilatestin mittaustiedot
+    sensors = details.get("sensors") or {}
+    warning_sensors = details.get("warning_sensors") or []
+    critical_sensors = details.get("critical_sensors") or []
+    errors = details.get("errors") or []
+
+    # Varmistetaan että tiedot ovat oikean tyyppisiä
+    if not isinstance(sensors, dict):
+        sensors = {}
+
+    if not isinstance(warning_sensors, list):
+        warning_sensors = []
+
+    if not isinstance(critical_sensors, list):
+        critical_sensors = []
+
+    if not isinstance(errors, list):
+        errors = [str(errors)]
+
+    # Kerätään havaittujen antureiden mittaustiedot
+    critical_evidence = {
+        sensor_id: sensors[sensor_id]
+        for sensor_id in critical_sensors
+        if sensor_id in sensors
+    }
+
+    warning_evidence = {
+        sensor_id: sensors[sensor_id]
+        for sensor_id in warning_sensors
+        if sensor_id in sensors
+    }
+
+    # Kriittisen lämpötilarajan ylitys
+    if status == "FAIL":
+        findings.append({
+            "component": "Cooling",
+            "severity": "FAIL",
+            "title": "Kriittinen lämpötilaraja ylittyi",
+            "observation": message,
+            "possible_causes": [
+                "Jäähdytyksen kapasiteetti ei riitä",
+                "Tuulettimen toiminnassa voi olla ongelma",
+                "Jäähdytysrivastossa voi olla pölyä tai ilmanvaihto voi olla puutteellinen",
+                "Anturin mittaama komponentti on saavuttanut kriittisen lämpötilan"
+            ],
+            "recommendations": [
+                "Tarkista kriittisen lämpötilan ilmoittanut anturi",
+                "Tarkista tuulettimien ja jäähdytyksen toiminta",
+                "Puhdista jäähdytysrivastot ja tarkista ilmanvaihto",
+                "Toista lämpötilamittaus ongelman selvittämisen jälkeen"
+            ],
+            "evidence": {
+                "critical_sensors": critical_evidence,
+                "errors": errors
+            }
+        })
+
+    # Anturin ilmoittaman varoitusrajan ylitys
+    elif status == "WARNING" and warning_sensors:
+        findings.append({
+            "component": "Cooling",
+            "severity": "WARNING",
+            "title": "Lämpötila-anturin varoitusraja ylittyi",
+            "observation": message,
+            "possible_causes": [
+                "Komponentin lämpötila on noussut anturin ilmoittamalle varoitustasolle",
+                "Jäähdytyksen toiminnassa voi olla puutteita",
+                "Komponentin kuormitus voi olla suuri"
+            ],
+            "recommendations": [
+                "Tarkista varoituksen ilmoittaneet anturit",
+                "Tarkista jäähdytyksen ja tuulettimien toiminta",
+                "Seuraa lämpötilojen kehittymistä"
+            ],
+            "evidence": {
+                "warning_sensors": warning_evidence,
+                "errors": errors
+            }
+        })
+
+    # Osa mittauksista epäonnistui eikä lämpötiloja voida arvioida kattavasti
+    elif status == "WARNING" and errors:
+        findings.append({
+            "component": "Cooling",
+            "severity": "UNKNOWN",
+            "title": "Lämpötilamittaus jäi osittaiseksi",
+            "observation": message,
+            "possible_causes": [
+                "Osa lämpötila-antureiden lukemisesta epäonnistui",
+                "sensors-ohjelman tai anturirajapinnan toiminnassa voi olla ongelma"
+            ],
+            "recommendations": [
+                "Tarkista lm-sensors-ohjelman toiminta",
+                "Tarkista lämpötila-antureiden saatavuus",
+                "Toista lämpötilatesti"
+            ],
+            "evidence": {
+                "errors": errors,
+                "sensors": sensors
+            }
+        })
+
+    # Lämpötilatietoja tai niiden arviointiin tarvittavia rajoja ei saatu
+    elif status == "UNKNOWN":
+        findings.append({
+            "component": "Cooling",
+            "severity": "UNKNOWN",
+            "title": "Lämpötilojen terveystilaa ei voitu määrittää",
+            "observation": message,
+            "possible_causes": [
+                "Lämpötila-antureita ei tunnistettu",
+                "Antureiden ilmoittamia lämpötilarajoja ei ollut saatavilla",
+                "Lämpötilatietojen lukeminen epäonnistui"
+            ],
+            "recommendations": [
+                "Tarkista lm-sensors-ohjelman asennus ja toiminta",
+                "Tarkista käytettävissä olevat lämpötila-anturit",
+                "Varmista että antureiden raja-arvot ovat saatavilla"
+            ],
+            "evidence": {
+                "sensors": sensors,
+                "errors": errors,
+                "requested_samples": details.get("requested_samples")
+            }
+        })
 
     return findings
 

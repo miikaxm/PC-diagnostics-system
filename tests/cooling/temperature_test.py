@@ -57,6 +57,10 @@ def run_temperature_test():
           f"Mittaus {sample_number + 1} epäonnistui: "
           f"{completed.stderr.strip()}"
         )
+
+        if sample_number < sample_count - 1:
+          time.sleep(sample_interval)
+
         continue
 
       # Muunnetaan ohjelman tuloste käsiteltäväksi Python-dataksi

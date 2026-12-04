@@ -26,6 +26,12 @@ def run_gpu_stress_test():
     "XDG_SESSION_TYPE", ""
   ).lower()
 
+  if not session_type:
+    if os.environ.get("WAYLAND_DISPLAY"):
+      session_type = "wayland"
+    elif os.environ.get("DISPLAY"):
+      session_type = "x11"
+
   # Valitaa työpöytäistunnolle sopiva glmark2
   if session_type == "wayland":
     candidates = [
@@ -35,7 +41,8 @@ def run_gpu_stress_test():
   else:
     candidates = [
       "glmark2",
-      "glmark2-x11"
+      "glmark2-x11",
+      "glmark2-es2-x11"
     ]
 
   glmark2 = None
@@ -65,21 +72,25 @@ def run_gpu_stress_test():
     )
     return result
 
-  # Suoritetaan glmark2 normaali testisarja
-  # Ikkunan koko
+  # Suoritetaan glmark2 testisarjaa jatkuvasti rajatun ajan
   window_size = "800x600"
-  timeout_seconds = 900
+  stress_duration_seconds = 300
+  shutdown_grace_seconds = 10
 
   command = [
     glmark2,
-    "--size", window_size
+    "--size", window_size,
+    "--run-forever"
   ]
 
   result["details"] = {
     "tool": glmark2,
     "session_type": session_type,
     "window_size": window_size,
-    "timeout_seconds": timeout_seconds,
+    "stress_duration_seconds": stress_duration_seconds,
+    "shutdown_grace_seconds": shutdown_grace_seconds,
+    "planned_duration_completed": False,
+    "stop_signal": None,
     "duration_seconds": None,
     "exit_code": None,
     "renderer": None,
@@ -90,6 +101,8 @@ def run_gpu_stress_test():
 
   process = None
   started = time.monotonic()
+  planned_duration_completed = False
+  stop_signal = None
 
   try:
     # Käynnistetään testi
@@ -102,10 +115,52 @@ def run_gpu_stress_test():
       start_new_session=True
     )
 
-    # Odotetaan että testi valmistuu
-    stdout, stderr = process.communicate(
-      timeout=timeout_seconds
-    )
+    # Suoritetaan GPU rasitustesti suunnitellun ajan
+    try:
+      stdout, stderr = process.communicate(
+        timeout=stress_duration_seconds
+      )
+
+    except subprocess.TimeoutExpired:
+      # Suunniteltu rasitusaika on täyttynyt
+      planned_duration_completed = True
+      stop_signal = "SIGINT"
+
+      # Pyydetään glmark2:ta lopettamaan hallitusti
+      try:
+        os.killpg(process.pid, signal.SIGINT)
+      except ProcessLookupError:
+        pass
+
+      try:
+        stdout, stderr = process.communicate(
+          timeout=shutdown_grace_seconds
+        )
+
+      except subprocess.TimeoutExpired:
+        # Jos SIGNINT ei riittänyt niin yritetään SIGTERM signaalilla
+        stop_signal = "SIGTERM"
+
+        try:
+          os.killpg(process.pid, signal.SIGTERM)
+        except ProcessLookupError:
+          pass
+
+        try:
+          stdout, stderr = process.communicate(
+            timeout=shutdown_grace_seconds
+          )
+
+        except subprocess.TimeoutExpired:
+          # viimeisenä keinona pakotetaa prosessin lopetus
+          stop_signal = "SIGKILL"
+
+          try:
+            os.killpg(process.pid, signal.SIGKILL)
+          except ProcessLookupError:
+            pass
+
+          stdout, stderr = process.communicate()
 
     elapsed = round(
       time.monotonic()- started, 2
@@ -115,7 +170,7 @@ def run_gpu_stress_test():
     exit_code = process.returncode
 
     # Haetaan lopullinen pistemäärä testistä
-    score_match = re.search(
+    score_matches = re.findall(
       r"glmark2 Score:\s*(\d+)",
       output,
       re.IGNORECASE
@@ -135,8 +190,8 @@ def run_gpu_stress_test():
     )
 
     score = (
-      int(score_match.group(1))
-      if score_match else None
+      int(score_matches[-1])
+      if score_matches else None
     )
 
     renderer = (
@@ -155,6 +210,8 @@ def run_gpu_stress_test():
       "renderer": renderer,
       "opengl_version": opengl_version,
       "score": score,
+      "planned_duration_completed": planned_duration_completed,
+      "stop_signal": stop_signal,
       "output": output[-20000:]
     })
 
@@ -174,25 +231,28 @@ def run_gpu_stress_test():
       )
     )
 
-    if exit_code != 0:
+    if not planned_duration_completed:
       result["status"] = "WARNING"
       result["message"] = (
-        "GPU-renderöintitesti keskeytyi tai "
-        "päättyi virheeseen"
+        "GPU-rasitustesti päättyi ennen suunnitellun "
+        "testiajan täyttymistä"
       )
 
-    elif score is None:
-      result["status"] = "UNKNOWN"
+    elif (
+      stop_signal != "SIGINT"
+      or exit_code not in (0, -signal.SIGINT)
+    ):
+      result["status"] = "WARNING"
       result["message"] = (
-        "glmark2 valmistui, mutta pistemäärää "
-        "ei löytynyt tulosteesta"
+        "GPU-kuormitus kesti suunnitellun ajan, mutta "
+        "glmark2 ei pysähtynyt hallitusti"
       )
 
     elif is_software_renderer:
       result["status"] = "WARNING"
       result["message"] = (
         "Testi valmistui, mutta renderöinti "
-        "tehtiin ohjelmistolla eikä GPU:LLA"
+        "tehtiin ohjelmistolla eikä GPU:lla"
       )
 
     elif renderer is None:
@@ -205,8 +265,8 @@ def run_gpu_stress_test():
     else:
       result["status"] = "PASS"
       result["message"] = (
-        "GPU:n 3D-renderöintitesti valmistui "
-        "ilman havaittuja suoritusvirheitä"
+        "GPU:n jatkuva 3D-rasitustesti suoritettiin "
+        "suunnitellun ajan ilman havaittuja suoritusvirheitä"
       )
 
   except subprocess.TimeoutExpired:
