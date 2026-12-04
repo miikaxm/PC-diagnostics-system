@@ -9,6 +9,7 @@ import math
 import re
 import threading
 import psutil
+from pathlib import Path
 
 # Lukee tietokoneen antureista lämpötiloja
 def read_temp():
@@ -17,7 +18,7 @@ def read_temp():
 
   # Jos ohjelmaa ei löydy niin palautetaan tyhjä sanakirja
   if sensors is None:
-    return {}
+    raise RuntimeError("lm-sensors ohjelmaa ei ole asennettu")
 
   # haetaan anturien tiedot json muodossa
   completed = subprocess.run(
@@ -73,6 +74,105 @@ def read_temp():
   # Palautetaan lämpötilat
   return temperatures
 
+# Lukee prosessorin kellotaajuudet linuxin järjestelmätiedoista
+def read_cpu_frequencies():
+  frequencies = {}
+
+  # CPUFreq hakemisto sisältää prosessorin taajuuspoliitiikat
+  cpufreq_path = Path("/sys/devices/system/cpu/cpufreq")
+
+  if not cpufreq_path.is_dir():
+    return frequencies
+
+  # Käydään läpi kaikki politiikat
+  for policy_path in sorted(
+    cpufreq_path.glob("policy[0-9]*")
+  ):
+    frequency_khz = None
+    frequency_source = None
+
+    # Yritetään ensin lukea laittestolta saatu taajuus
+    for filename in (
+      "cpuinfo_cur_freq",
+      "scaling_cur_freq"
+    ):
+      try:
+        frequency_khz = int(
+          (policy_path / filename).read_text().strip()
+        )
+
+        if frequency_khz > 0:
+          frequency_source = filename
+          break
+
+      except (OSError, ValueError):
+        continue
+
+    if frequency_khz is None:
+      continue
+
+    # Luetaan mihin suorittimiin käytäntö vaikuttaa
+    try:
+      related_cpus = (
+        policy_path / "related_cpus"
+      ).read_text().split()
+    except OSError:
+      related_cpus = []
+
+    frequencies[policy_path.name] = {
+      "cpus": related_cpus,
+      "frequency_mhz": round(
+        frequency_khz / 1000,
+        2
+      ),
+      "source": frequency_source
+    }
+
+  return frequencies
+
+# Lukee prosessorin lämpökuristuksen laskurit
+def read_cpu_throttling():
+  throttling = {}
+
+  cpu_path = Path("/sys/devices/system/cpu")
+
+  # Näitä laskureita linux tarjoaa tuetuilla intel suorittimilla
+  counter_names = (
+    "core_throttle_count",
+    "package_throttle_count",
+    "core_throttle_total_time_ms",
+    "package_throttle_total_time_ms"
+  )
+
+  # Käydään suorittimet läpi
+  for processor_path in sorted(
+    cpu_path.glob("cpu[0-9]*")
+  ):
+    throttle_path = (
+      processor_path / "thermal_throttle"
+    )
+
+    if not throttle_path.is_dir():
+      continue
+
+    counters = {}
+
+    # Luetaan saatavilla olevat laskurit
+    for counter_name in counter_names:
+      try:
+        value = int(
+          (throttle_path / counter_name).read_text().strip()
+        )
+        counters[counter_name] = value
+
+      except (OSError,  ValueError):
+        continue
+
+    if counters:
+      throttling[processor_path.name] = counters
+
+  return throttling
+
 def run_cpu_stress_test():
   
   # Tulokset
@@ -98,7 +198,7 @@ def run_cpu_stress_test():
     return result
 
   # Asetetaan testin kesto (sek), työprosessit sekä cpu:n kuorma
-  duration = 60
+  duration = 300
   workers = (
     len(os.sched_getaffinity(0))
     if hasattr(os, "sched_getaffinity")
@@ -124,6 +224,9 @@ def run_cpu_stress_test():
   samples = []
   # Lista mahdollisille virheille
   monitoring_errors = []
+  temperature_monitoring_available = False
+  # Tallennetaan lämpökuristuksen laskurin ennen testiä
+  throttling_before = read_cpu_throttling()
   # Tapahtuma jolla seurantasäikeen suoritus lopetetaan
   stop_monitoring = threading.Event()
   # Alustetaan cpu:n seurantaan käytettävä säe
@@ -131,6 +234,8 @@ def run_cpu_stress_test():
 
   # Seuraa cpu:n käyttöastetta ja lämpötiloja testin aikana
   def monitor_cpu():
+    nonlocal temperature_monitoring_available
+
     psutil.cpu_percent(interval=None)
 
     # Jatketaan kunnes testi on päättynyt
@@ -141,9 +246,15 @@ def run_cpu_stress_test():
       # Haetaan cpu:n käyttöaste
       cpu_usage = psutil.cpu_percent(interval=None)
 
+      # Luetaan prosessroin kellotaajuudet
+      cpu_frequencies = read_cpu_frequencies()
+
       try:
         # Luetaan lämpötilat
         temperatures = read_temp()
+
+        if temperatures:
+          temperature_monitoring_available = True
 
       except(
         OSError,
@@ -162,6 +273,7 @@ def run_cpu_stress_test():
       samples.append({
         "elapsed_seconds": elapsed,
         "cpu_usage_percent": round(cpu_usage, 2),
+        "cpu_frequency": cpu_frequencies,
         "temperature_c": temperatures
       })
 
@@ -184,8 +296,8 @@ def run_cpu_stress_test():
     # Aloitetaan mittausten kerääminen testin rinnalla
     monitor_thread.start()
 
-    # Odotetaan max 90sec testin valmistumiseksi ja sen jälkeen tallennetaan tulosteet stdout, stderr muuttujiin
-    stdout, stderr = process.communicate(timeout=90)
+    # Odotetaan max 330sec testin valmistumiseksi ja sen jälkeen tallennetaan tulosteet stdout, stderr muuttujiin
+    stdout, stderr = process.communicate(timeout=330)
 
     # Testiin kulunut aika
     elapsed = round(time.monotonic() - start_time, 2)
@@ -193,6 +305,7 @@ def run_cpu_stress_test():
     # Tuloksen tiedot osio
     result["details"] = {
       "duration_seconds": elapsed,
+      "timeout": False,
       "workers": workers,
       "target_cpu_load_percent": cpu_load,
       "exit_code": process.returncode,
@@ -213,12 +326,13 @@ def run_cpu_stress_test():
         "stress-ng ilmoitti kuormitustyöprosessin "
         "epäonnistumisesta."
       )
-    # Koodi 5/6 niin testi keskeytyi poikkeavasti
-    elif process.returncode in (5, 6):
+    # Koodi 3,4,5,6,7 niin testi keskeytyi poikkeavasti
+    elif process.returncode in (3, 4, 5, 6, 7):
       result["status"] = "WARNING"
       result["message"] = (
-        "CPU-rasitustesti keskeytyi poikkeavasti. "
-        "Tarkista stress-ng:n tuloste."
+        f"stress-ng ei suorittanut testiä normaalisti "
+        f"(paluuarvo {process.returncode}). "
+        "Tarkista testin tuloste."
       )
     else:
       result["status"] = "UNKNOWN"
@@ -229,17 +343,23 @@ def run_cpu_stress_test():
 
   except subprocess.TimeoutExpired:
     # pysäytä kaikki prosessit jos prosessissa menee liian pitkään
-    if process is not None:
-      try:
-        os.killpg(process.pid, signal.SIGKILL)
-      except ProcessLookupError:
-        pass
+    try:
+      os.killpg(process.pid, signal.SIGKILL)
+    except ProcessLookupError:
+      pass
 
-      process.communicate()
+    stdout, stderr = process.communicate()
 
     # Ilmoitetaan tulokseen että testissä meni liian pitkään
     result["status"] = "WARNING"
     result["message"] = "CPU-testi ylitti aikarajan"
+
+    result["details"].update({
+      "duration_seconds": round(time.monotonic() - start_time, 2),
+      "exit_code": process.returncode,
+      "output": (stdout + "\n" + stderr)[-3000:],
+      "timeout": True
+    })
 
   # OSError checkkaus jos tässä häikkää ilmoitetaan tuloksen viestiin
   except OSError as error:
@@ -252,6 +372,49 @@ def run_cpu_stress_test():
     # Odotetaan että lämpöjenseuranta loppuu
     if monitor_thread is not None:
       monitor_thread.join(timeout=7)
+
+    # Luetaan lämpökuristuksen laskurit testin jälkeen
+    throttling_after = read_cpu_throttling()
+
+    throttling_changes = {}
+    thermal_throttling_available = False
+
+    # Verrataan ennen testiä ja sen jälkeen saatuja laskureita
+    for processor, after_counters in throttling_after.items():
+      before_counters = throttling_before.get(
+        processor,
+        {}
+      )
+
+      # Etsitään laskurit jotka löytyivät molemmissa mittauksissa
+      comparable_counters = (
+        set(before_counters.keys()) &
+        set(after_counters.keys())
+      )
+
+      if comparable_counters:
+        thermal_throttling_available = True
+
+      changes = {}
+
+      for counter_name in comparable_counters:
+        difference = (
+          after_counters[counter_name]
+          - before_counters[counter_name]
+        )
+
+        if difference > 0:
+          changes[counter_name] = difference
+
+      if changes:
+        throttling_changes[processor] = changes
+
+    # Tarkistetaan havaittiinko uusia lämpökuristustapahtumia
+    thermal_throttling_detected = any(
+      difference > 0
+      for processor_changes in throttling_changes.values()
+      for difference in processor_changes.values()
+    )
 
     # kerätään kaikki mitatut cpu:n käyttöasteet
     cpu_values = [
@@ -272,6 +435,32 @@ def run_cpu_stress_test():
           sensors_data[sensor_id] = []
 
         sensors_data[sensor_id].append(temperature)
+
+    # Kerätään kellotaajuudet yhtenn politiikkittain
+    frequency_data = {}
+
+    for sample in samples:
+      for policy, data in sample["cpu_frequency"].items():
+        if policy not in frequency_data:
+          frequency_data[policy] = []
+
+        frequency_data[policy].append(
+          data["frequency_mhz"]
+        )
+
+    frequency_summary = {}
+
+    # Lasketaan jokaisen politiikan taajuustilastot
+    for policy, values in frequency_data.items():
+      frequency_summary[policy] = {
+        "min_mhz": min(values),
+        "max_mhz": max(values),
+        "average_mhz": round(
+          sum(values) / len(values),
+          2
+        ),
+        "sample_count": len(values)
+      }
 
     temperature_summary = {}
 
@@ -295,12 +484,22 @@ def run_cpu_stress_test():
         round(sum(cpu_values) / len(cpu_values), 2)
         if cpu_values else None
       ),
+      "temperature_monitoring_available": (
+        temperature_monitoring_available
+      ),
       "cpu_max_percent": (
         max(cpu_values) if cpu_values else None
       ),
       "temperature_sensors": temperature_summary,
       "monitoring_samples": samples,
-      "monitoring_errors": monitoring_errors
+      "monitoring_errors": monitoring_errors,
+      "cpu_frequency_monitoring_available": bool(
+        frequency_summary
+      ),
+      "cpu_frequency_summary_mhz": frequency_summary,
+      "thermal_throttling_counters_available": thermal_throttling_available,
+      "thermal_throttling_detected_during_test": thermal_throttling_detected,
+      "thermal_throttling_changes": throttling_changes
     })
 
   # Palautetaan tulokset

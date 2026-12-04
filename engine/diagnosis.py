@@ -98,6 +98,29 @@ def analyze_cpu_stress(status, message, details):
     cpu_average = details.get("cpu_average_percent")
     temperature_sensors = details.get("temperature_sensors") or {}
     monitoring_errors = details.get("monitoring_errors") or []
+    temperature_monitoring_available = details.get(
+        "temperature_monitoring_available",
+        False
+    )
+
+    # Haetaan cpu:n kellotaajuuden mittaustiedot
+    cpu_frequency_summary = details.get("cpu_frequency_summary_mhz") or {}
+    cpu_frequency_monitoring_available = details.get("cpu_frequency_monitoring_available") is True
+
+    # Haetaan lämpökuristuksen mittaustiedot
+    thermal_throttling_counters_available = details.get("thermal_throttling_counters_available") is True
+    thermal_throttling_detected = details.get("thermal_throttling_detected_during_test") is True
+    thermal_throttling_changes = details.get("thermal_throttling_changes") or {}
+
+    # Tarkistetaan suoritettiinko varsinainen rasitustesti
+    test_was_run = details.get("duration_seconds") is not None
+
+    # Varmistetaan että mittaustiedot ovat oikean tyyppisiä
+    if not isinstance(cpu_frequency_summary, dict):
+        cpu_frequency_summary = {}
+
+    if not isinstance(thermal_throttling_changes, dict):
+        thermal_throttling_changes = {}
 
     # Jos stress ng ilmoitti kuormitustyöprosessin epäonnistumisesta
     if status == "FAIL":
@@ -164,12 +187,90 @@ def analyze_cpu_stress(status, message, details):
             }
         })
 
-    if monitoring_errors:
+    # Tarkistetaan havaittiinko lämpökuristusta testin aikana
+    if test_was_run and thermal_throttling_detected:
+        findings.append({
+            "component": "Cooling",
+            "severity": "WARNING",
+            "title": "CPU:n lämpökuristusta havaittiin kuormituksen aikana",
+            "observation": (
+                "Lämpökuristuksen laskurit kasvoivat CPU-testin aikana. "
+                "Prosessorin lämpötilaan liittyvä suojatoiminto aktivoitui."
+            ),
+            "possible_causes": [
+                "Prosessori saavutti lämpötilaan liittyvän suojarajan",
+                "Jäähdytyksen kapasiteetti ei riittänyt kuormituksessa",
+                "Tuulettimien toiminnassa tai ilmanvaihdossa voi olla ongelma"
+            ],
+            "recommendations": [
+                "Tarkista prosessorin lämpötilat testituloksista",
+                "Tarkista tuulettimien ja jäähdytyksen toiminta",
+                "Tarkista jäähdytysrivaston puhtaus ja ilmanvaihto",
+                "Toista CPU-rasitustesti ja vertaa tuloksia"
+            ],
+            "evidence": {
+                "thermal_throttling_changes": thermal_throttling_changes,
+                "temperature_sensors": temperature_sensors,
+                "cpu_frequency_summary_mhz": cpu_frequency_summary
+            }
+        })
+
+    # Jos lämpökuristuksen laskureita ei ole saatavilla
+    if test_was_run and not thermal_throttling_counters_available:
+        findings.append({
+            "component": "Cooling",
+            "severity": "UNKNOWN",
+            "title": "CPU:n lämpökuristusta ei voitu seurata",
+            "observation": (
+                "Linux ei tarjonnut tarvittavia lämpökuristuksen "
+                "laskureita. Lämpökuristusta ei siksi voida "
+                "vahvistaa eikä sulkea pois."
+            ),
+            "possible_causes": [
+                "Prosessori ei tue käytettyä mittausrajapintaa",
+                "Kernel tai laitteisto ei tarjoa thermal_throttle-laskureita"
+            ],
+            "recommendations": [
+                "Tarkista prosessorin ja kernelin mittaustuki",
+                "Huomioi mittauksen puuttuminen tuloksia arvioitaessa"
+            ],
+            "evidence": {
+                "thermal_throttling_counters_available": False
+            }
+        })
+
+    # Jos cpu:n kellotaajuutta ei voitu mitata
+    if test_was_run and not cpu_frequency_monitoring_available:
+        findings.append({
+            "component": "CPU",
+            "severity": "UNKNOWN",
+            "title": "CPU:n kellotaajuuden seuranta ei ollut käytettävissä",
+            "observation": (
+                "Prosessorin kellotaajuuksia ei saatu luettua "
+                "Linuxin CPUFreq-rajapinnasta. Tämä ei yksin "
+                "tarkoita prosessorin toimintahäiriötä."
+            ),
+            "possible_causes": [
+                "CPUFreq-ajuri ei ole käytössä",
+                "Laitteisto tai kernel ei tarjoa kyseisiä taajuustietoja"
+            ],
+            "recommendations": [
+                "Tarkista Linuxin CPUFreq-tuki",
+                "Tarkista löytyykö CPUFreq-hakemistosta taajuustietoja"
+            ],
+            "evidence": {
+                "cpu_frequency_monitoring_available": False
+            }
+        })
+
+    if test_was_run and (
+        monitoring_errors or not temperature_monitoring_available
+    ):
         findings.append({
             "component": "Cooling",
             "severity": "UNKNOWN",
             "title": "CPU-testin aikainen mittaus oli puutteellinen",
-            "observation": "Kaikkia lämpötilamittauksia ei saatu luettua",
+            "observation": "CPU-testin lämpötilaseuranta ei ollut käytettävissä tai kaikkia mittauksia ei saatu luettua",
             "possible_causes": [
                 "Lämpötila-anturin tai sensors-ohjelamn lukuvirhe"
             ],
@@ -181,11 +282,20 @@ def analyze_cpu_stress(status, message, details):
             }
         })
 
-    # Tallennetaan lämpötilat taustatiedoiksi
+    # Tallennetaan CPU:n mittaustiedot havaintojen taustatiedoiksi
     for finding in findings:
         if finding["component"] == "CPU":
             finding["evidence"]["temperature_sensors"] = (
                 temperature_sensors
+            )
+            finding["evidence"]["cpu_frequency_summary_mhz"] = (
+                cpu_frequency_summary
+            )
+            finding["evidence"]["thermal_throttling_detected"] = (
+                thermal_throttling_detected
+            )
+            finding["evidence"]["thermal_throttling_changes"] = (
+                thermal_throttling_changes
             )
 
     return findings
