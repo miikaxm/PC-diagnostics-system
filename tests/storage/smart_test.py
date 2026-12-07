@@ -3,6 +3,7 @@ import os
 import platform
 import stat
 import subprocess
+import shutil
 
 from engine.storage_devices import get_selected_disk
 
@@ -56,36 +57,57 @@ def run_smart_test(device_path=None):
     result["message"] = "Testattavaa levyä ei löytynyt"
     return result
 
+  smartctl_path = shutil.which("smartctl")
+
+  if smartctl_path is None:
+    result["message"] = "smartctl-ohjelmaa ei löytynyt"
+    return result
+
   try:
     # Ajetaan testi sovellus komenolla
     completed = subprocess.run(
-      ["/usr/sbin/smartctl", "--all", "--json", device_path],
+      [smartctl_path, "--all", "--json", device_path],
       capture_output=True,
       text=True,
       timeout=60,
       check=False
     )
 
-    # Testin lopputuloksen data
-    data = json.loads(completed.stdout)
-
     # Testin lopputuloksen exit_code
     exit_code = completed.returncode
 
+    result["details"].update({
+      "device": device_path,
+      "smartctl_exit_code": exit_code,
+      "smartctl_stderr": (completed.stderr or "")[-4000:]
+    })
+
+    # Testin lopputuloksen data
+    data = json.loads(completed.stdout)
+
+    if not isinstance(data, dict):
+      result["message"] = "SMART-tulos ei ollut kelvollinen JSON-objekti"
+      return result
+
     # Otetaan smart_status ja testin passed tulos talteen
-    smart_status = data.get("smart_status") or {}
+    smart_status = data.get("smart_status")
+    if not isinstance(smart_status, dict):
+      smart_status = {}
     passed = smart_status.get("passed")
-
-    # Otetaan nvme terveys data talteen
-    nvme_health = data.get(
-      "nvme_smart_health_information_log"
-    ) or {}
-
+    nvme_health = data.get("nvme_smart_health_information_log")
+    if not isinstance(nvme_health, dict):
+      nvme_health = {}
     critical_warning = nvme_health.get("critical_warning")
-    ata_smart = data.get("ata_smart_attributes") or {}
+    ata_smart = data.get("ata_smart_attributes")
+    if not isinstance(ata_smart, dict):
+      ata_smart = {}
+    ata_table = ata_smart.get("table")
+    if not isinstance(ata_table, list):
+      ata_table = []
+
     ata_values = {}
 
-    for attribute in ata_smart.get("table") or []:
+    for attribute in ata_table.get("table") or []:
       if not isinstance(attribute, dict):
         continue
 
@@ -104,7 +126,7 @@ def run_smart_test(device_path=None):
     nvme_spare_threshold = nvme_health.get("available_spare_threshold")
 
     # Täydennetään testin datalla tulosten tiedot
-    result["details"] = {
+    result["details"] = ({
       "device": device_path,
       "model": data.get("model_name"),
       "serial_number": data.get("serial_number"),
@@ -118,7 +140,7 @@ def run_smart_test(device_path=None):
       "nvme_media_errors": nvme_media_errors,
       "nvme_available_spare": nvme_available_spare,
       "nvme_available_spare_threshold": nvme_spare_threshold
-    }
+    })
 
     # Exit koodin bitit 8 (SMART vika) ja 16 (prefail varoitus) tarkoittavat levyvikaa ilmoitetaan niistä tulokseen
     if exit_code >= 0 and exit_code & (8 | 16):

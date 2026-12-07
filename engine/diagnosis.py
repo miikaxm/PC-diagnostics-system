@@ -1,3 +1,5 @@
+import math
+
 # Testitulosten analysointi
 def analyze_test_run(test_run):
     # Haetaan testikerran tulokset
@@ -314,7 +316,7 @@ def analyze_cpu_stress(status, message, details):
 
     return findings
 
-# GPU testin tulosten analysointi
+# GPU-testin tulosten analysointi
 def analyze_gpu_stress(status, message, details):
     findings = []
 
@@ -325,16 +327,25 @@ def analyze_gpu_stress(status, message, details):
     duration = details.get("duration_seconds")
     tool = details.get("tool")
 
-    # Tarkistetaan että renderöijän tiedot ovat kelvollisia
+    # Tarkistetaan että lämpötila-arvot ovat kelvollisia
+    def valid_number(value):
+        return (
+            isinstance(value, (int, float))
+            and not isinstance(value, bool)
+            and math.isfinite(value)
+        )
+
     if not isinstance(renderer, str):
         renderer = None
 
-    # Ohjelmistopohjainen renderöinti ei testaa varsinaista GPU:TA
+    # Ohjelmistopohjaisen renderöinnin tunnistus
     software_renderers = (
         "llvmpipe",
+        "lavapipe",
         "softpipe",
         "software rasterizer",
-        "swrast"
+        "swrast",
+        "swiftshader"
     )
 
     is_software_renderer = (
@@ -354,11 +365,7 @@ def analyze_gpu_stress(status, message, details):
         "tool": tool
     }
 
-    # Testi on läpäisty eikä ongelmia havaittu
-    if status == "PASS":
-        return findings
-
-    # Varsinainen gpu-testin epäonnistuminen
+    # Varsinaisen GPU-testin tuloksen analysointi
     if status == "FAIL":
         findings.append({
             "component": "GPU",
@@ -378,7 +385,6 @@ def analyze_gpu_stress(status, message, details):
             "evidence": evidence
         })
 
-    # Ohjelmistopohjainen renderöinti
     elif is_software_renderer:
         findings.append({
             "component": "GPU",
@@ -401,26 +407,338 @@ def analyze_gpu_stress(status, message, details):
             "evidence": evidence
         })
 
-    # Testi ei valmistunut normaalisti tai tuloksia ei voitu arvioida
+    elif status == "WARNING":
+        findings.append({
+            "component": "GPU",
+            "severity": "WARNING",
+            "title": "GPU-rasitustesti poikkesi normaalista",
+            "observation": message,
+            "possible_causes": [
+                "GPU-testin suorittaminen keskeytyi poikkeavasti",
+                "GPU-testin pysäyttäminen ei onnistunut normaalisti",
+                "Grafiikka-ajurin tai näyttöistunnon toiminnassa voi olla ongelma"
+            ],
+            "recommendations": [
+                "Tarkista GPU-testin alkuperäinen tuloste",
+                "Tarkista grafiikka-ajurin toiminta",
+                "Toista GPU-testi"
+            ],
+            "evidence": evidence
+        })
+
+    elif status == "UNKNOWN":
+        findings.append({
+            "component": "GPU",
+            "severity": "UNKNOWN",
+            "title": "GPU-testin tulosta ei voitu määrittää",
+            "observation": message,
+            "possible_causes": [
+                "GPU-testin käynnistäminen epäonnistui",
+                "Grafiikka-ajuria tai näyttöistuntoa ei voitu käyttää",
+                "Testistä ei saatu riittävästi tuloksia"
+            ],
+            "recommendations": [
+                "Tarkista glmark2-ohjelman asennus",
+                "Tarkista grafiikka-ajurin toiminta",
+                "Tarkista GPU-testin virheilmoitukset"
+            ],
+            "evidence": evidence
+        })
+
+    # Tuntematon testitila käsitellään UNKNOWN-tilana
+    elif status != "PASS":
+        findings.append({
+            "component": "GPU",
+            "severity": "UNKNOWN",
+            "title": "GPU-testin tilaa ei tunnistettu",
+            "observation": message,
+            "possible_causes": [
+                "Testin palauttama tila ei ole tunnettu"
+            ],
+            "recommendations": [
+                "Tarkista GPU-testin tulokset ja alkuperäinen tuloste"
+            ],
+            "evidence": evidence
+        })
+
+    # GPU-muistitestin tulosten analysointi
+    gpu_memory_test = details.get("gpu_memory_test")
+
+    if isinstance(gpu_memory_test, dict):
+        findings.extend(
+            analyze_gpu_memory_test(gpu_memory_test)
+        )
+
+    # Lämpötiloja analysoidaan vain jos GPU-testi käynnistyi
+    test_was_run = duration is not None
+
+    if not test_was_run:
+        return findings
+
+    # Haetaan GPU:n lämpötilaseurannan tulokset
+    temperature_sensors = details.get(
+        "temperature_sensors"
+    ) or {}
+
+    temperature_errors = details.get(
+        "temperature_monitoring_errors"
+    ) or []
+
+    monitoring_available = (
+        details.get("temperature_monitoring_available") is True
+    )
+
+    sample_count = details.get(
+        "temperature_monitoring_sample_count"
+    )
+
+    # Varmistetaan tietojen oikeat tyypit
+    if not isinstance(temperature_sensors, dict):
+        temperature_sensors = {}
+
+    if not isinstance(temperature_errors, list):
+        temperature_errors = [str(temperature_errors)]
+
+    critical_sensors = {}
+    warning_sensors = {}
+    sensors_without_limits = []
+    invalid_sensors = []
+
+    # Käydään kaikki GPU:n lämpötila-anturit läpi
+    for sensor_id, sensor in temperature_sensors.items():
+        if not isinstance(sensor, dict):
+            invalid_sensors.append(sensor_id)
+            continue
+
+        peak = sensor.get("max_c")
+        max_limit = sensor.get("max_limit_c")
+        critical_limit = sensor.get("critical_limit_c")
+
+        # Virheellistä lämpötilalukemaa ei arvioida
+        if not valid_number(peak):
+            invalid_sensors.append(sensor_id)
+            continue
+
+        has_max_limit = valid_number(max_limit)
+        has_critical_limit = valid_number(critical_limit)
+
+        # Tarkistetaan ensin kriittinen lämpötilaraja
+        if (
+            has_critical_limit
+            and peak >= critical_limit
+        ):
+            critical_sensors[sensor_id] = sensor
+            continue
+
+        # Tarkistetaan varoitusraja
+        if has_max_limit and peak >= max_limit:
+            warning_sensors[sensor_id] = sensor
+            continue
+
+        # Jos anturi ei ilmoita raja-arvoja,
+        # lämpötilan terveystilaa ei voida arvioida
+        if not has_max_limit and not has_critical_limit:
+            sensors_without_limits.append(sensor_id)
+
+    temperature_evidence = {
+        "temperature_sensors": temperature_sensors,
+        "temperature_monitoring_available": monitoring_available,
+        "temperature_monitoring_sample_count": sample_count,
+        "temperature_monitoring_errors": temperature_errors
+    }
+
+    # Kriittisen lämpötilarajan ylitys
+    if critical_sensors:
+        findings.append({
+            "component": "GPU",
+            "severity": "FAIL",
+            "title": "GPU:n kriittinen lämpötilaraja ylittyi",
+            "observation": (
+                "Yhden tai useamman GPU:n lämpötila-anturin "
+                "ilmoittama kriittinen lämpötilaraja ylittyi."
+            ),
+            "possible_causes": [
+                "Näytönohjaimen jäähdytyksen kapasiteetti ei riitä",
+                "GPU:n tuulettimen toiminnassa voi olla ongelma",
+                "Jäähdytysrivastossa voi olla pölyä",
+                "Näytönohjaimen ilmanvaihto voi olla puutteellinen"
+            ],
+            "recommendations": [
+                "Tarkista kriittisen lämpötilan ilmoittanut anturi",
+                "Tarkista näytönohjaimen tuulettimien toiminta",
+                "Tarkista jäähdytysrivaston puhtaus ja ilmanvaihto",
+                "Vältä GPU:n voimakasta kuormittamista ennen ongelman selvittämistä"
+            ],
+            "evidence": {
+                "critical_sensors": critical_sensors,
+                **temperature_evidence
+            }
+        })
+
+    # Anturin ilmoittaman varoitusrajan ylitys
+    if warning_sensors:
+        findings.append({
+            "component": "GPU",
+            "severity": "WARNING",
+            "title": "GPU:n lämpötilan varoitusraja ylittyi",
+            "observation": (
+                "Yhden tai useamman GPU:n lämpötila-anturin "
+                "ilmoittama varoitusraja ylittyi."
+            ),
+            "possible_causes": [
+                "Näytönohjaimen lämpötila on noussut korkeaksi",
+                "GPU:n jäähdytyksen toiminnassa voi olla puutteita",
+                "GPU:n kuormitus voi olla suuri"
+            ],
+            "recommendations": [
+                "Tarkista varoituksen ilmoittaneet lämpötila-anturit",
+                "Tarkista tuulettimien ja jäähdytyksen toiminta",
+                "Seuraa näytönohjaimen lämpötilojen kehittymistä"
+            ],
+            "evidence": {
+                "warning_sensors": warning_sensors,
+                **temperature_evidence
+            }
+        })
+
+    # Tarkistetaan lämpötilaseurannan kattavuus
+    coverage_problems = []
+
+    if not monitoring_available or not temperature_sensors:
+        coverage_problems.append(
+            "GPU:n lämpötilatietoja ei saatu luettua."
+        )
+
+    if temperature_errors:
+        coverage_problems.append(
+            "Osa GPU:n lämpötilamittauksista epäonnistui."
+        )
+
+    if sensors_without_limits:
+        coverage_problems.append(
+            "Kaikille lämpötila-antureille ei ollut saatavilla "
+            "arviointiin tarvittavia raja-arvoja."
+        )
+
+    if invalid_sensors:
+        coverage_problems.append(
+            "Osasta lämpötila-antureita saatiin virheellisiä mittausarvoja."
+        )
+
+    if coverage_problems:
+        findings.append({
+            "component": "GPU",
+            "severity": "UNKNOWN",
+            "title": "GPU-lämpötilaseuranta oli puutteellinen",
+            "observation": " ".join(coverage_problems),
+            "possible_causes": [
+                "Grafiikka-ajuri ei tarjoa kaikkia lämpötilatietoja",
+                "Näytönohjaimen lämpötila-antureita ei tueta",
+                "Lämpötila-anturin lukeminen epäonnistui",
+                "Anturi ei ilmoittanut lämpötilan arviointiin tarvittavia raja-arvoja"
+            ],
+            "recommendations": [
+                "Tarkista näytönohjaimen ajurin lämpötilaseurantatuki",
+                "Tarkista käytettävissä olevat GPU-lämpötila-anturit",
+                "Tarkista lämpötilaseurannan virheilmoitukset"
+            ],
+            "evidence": {
+                "sensors_without_limits": sensors_without_limits,
+                "invalid_sensors": invalid_sensors,
+                **temperature_evidence
+            }
+        })
+
+    return findings
+
+# GPU-muistitestin tulosten analysointi
+def analyze_gpu_memory_test(test_result):
+    findings = []
+
+    status = test_result.get("status", "UNKNOWN")
+    message = test_result.get("message", "")
+    details = test_result.get("details") or {}
+
+    if not isinstance(details, dict):
+        details = {}
+
+    evidence = {
+        "device": details.get("device"),
+        "device_index": details.get("device_index"),
+        "duration_seconds": details.get("duration_seconds"),
+        "error_detected": details.get("error_detected"),
+        "pass_confirmed": details.get("pass_confirmed"),
+        "exit_code": details.get("exit_code"),
+        "planned_duration_completed": details.get(
+            "planned_duration_completed"
+        )
+    }
+
+    # Testi onnistui
+    if status == "PASS":
+        return findings
+
+    # GPU-muistitestissä havaittiin virheitä
+    if status == "FAIL":
+        findings.append({
+            "component": "GPU",
+            "severity": "FAIL",
+            "title": "GPU-muistitestissä havaittiin virheitä",
+            "observation": message,
+            "possible_causes": [
+                "GPU:n muistijärjestelmässä voi olla virheitä",
+                "Näytönohjaimen muistiohjaimessa tai GPU-piirissä voi olla ongelma",
+                "Näytönohjaimen ylikellotus tai virheelliset asetukset voivat aiheuttaa epävakautta"
+            ],
+            "recommendations": [
+                "Palauta mahdolliset GPU-ylikellotusasetukset oletuksiin",
+                "Toista GPU-muistitesti",
+                "Tarkista näytönohjaimen ajurin toiminta",
+                "Selvitä jatkuvat muistivirheet tarkemmalla laitteistodiagnostiikalla"
+            ],
+            "evidence": evidence
+        })
+
+    # Testi keskeytyi ennen suunniteltua aikaa
+    elif status == "WARNING":
+        findings.append({
+            "component": "GPU",
+            "severity": "WARNING",
+            "title": "GPU-muistitesti keskeytyi",
+            "observation": message,
+            "possible_causes": [
+                "Testiprosessi keskeytyi ennen suunniteltua testiaikaa",
+                "GPU-ajurin tai Vulkan-rajapinnan toiminnassa voi olla ongelma"
+            ],
+            "recommendations": [
+                "Tarkista GPU-muistitestin tuloste",
+                "Toista muistitesti",
+                "Tarkista Vulkan-ajurin toiminta"
+            ],
+            "evidence": evidence
+        })
+
+    # Testin tulosta ei voitu vahvistaa
     else:
         findings.append({
             "component": "GPU",
             "severity": "UNKNOWN",
-            "title": "GPU:n toimintaa ei voitu varmistaa",
+            "title": "GPU-muistin terveystilaa ei voitu määrittää",
             "observation": message,
             "possible_causes": [
-                "Grafiikkatestin suorittaminen epäonnistui",
-                "Näyttöistunnossa tai grafiikka-ajurissa voi olla ongelma",
-                "GPU-testin tuloksia ei saatu riittävästi"
+                "Vulkan 1.1 -tuki puuttuu tai ei toimi",
+                "GPU:n muistirajapinta ei tue tarvittavaa toimintoa",
+                "GPU-muistitestin käynnistäminen epäonnistui",
+                "Ohjelmisto- tai ajuriongelma"
             ],
             "recommendations": [
-                "Tarkista grafiikka-ajurin toiminta",
-                "Varmista että näyttöistunto on käytettävissä",
-                "Tarkista GPU-testin tuloste ja suorita testi uudelleen"
+                "Tarkista Vulkan-ajurin asennus",
+                "Tarkista memtest_vulkan-ohjelman toiminta",
+                "Varmista että käytössä on tuettu laitteistopohjainen Vulkan-laite"
             ],
             "evidence": evidence
         })
-        
+
     return findings
 
 # Lämpötilatestin tulosten analysointi
@@ -485,7 +803,7 @@ def analyze_temperature(status, message, details):
         })
 
     # Anturin ilmoittaman varoitusrajan ylitys
-    elif status == "WARNING" and warning_sensors:
+    if status == "WARNING" and warning_sensors:
         findings.append({
             "component": "Cooling",
             "severity": "WARNING",
@@ -508,7 +826,7 @@ def analyze_temperature(status, message, details):
         })
 
     # Osa mittauksista epäonnistui eikä lämpötiloja voida arvioida kattavasti
-    elif status == "WARNING" and errors:
+    if status == "WARNING" and errors:
         findings.append({
             "component": "Cooling",
             "severity": "UNKNOWN",
@@ -526,6 +844,26 @@ def analyze_temperature(status, message, details):
             "evidence": {
                 "errors": errors,
                 "sensors": sensors
+            }
+        })
+
+    elif status == "WARNING" and not warning_sensors and not errors:
+        findings.append({
+            "component": "Cooling",
+            "severity": "UNKNOWN",
+            "title": "Lämpötilatestissä havaittiin määrittelemätön varoitus",
+            "observation": message,
+            "possible_causes": [
+                "Lämpötilatestin palauttama varoitustila ei sisältänyt tarkempaa anturitietoa",
+                "Mittauksen tulokset olivat puutteelliset"
+            ],
+            "recommendations": [
+                "Tarkista lämpötilatestin alkuperäiset tulostiedot",
+                "Toista lämpötilatesti"
+            ],
+            "evidence": {
+                "sensors": sensors,
+                "errors": errors
             }
         })
 
@@ -667,7 +1005,7 @@ def analyze_smart(status, message, details):
 
         # Tarkistetaan NVME-levyn kriittinen varoitus
         if (
-            isinstance(critical_warning, int)
+            type(critical_warning) is int
             and not isinstance(critical_warning, bool)
             and critical_warning != 0
         ):
@@ -740,7 +1078,7 @@ def analyze_smart(status, message, details):
     # Jos SMART-testi onnistui ja terveystila on hyväksytty
     elif status == "PASS" and passed is True:
         if (
-            isinstance(critical_warning, int)
+            type(critical_warning) is int
             and not isinstance(critical_warning, bool)
             and critical_warning != 0
         ):
