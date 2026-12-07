@@ -161,9 +161,12 @@ def run_memory_stress_test(memory_mb=None, loops=4, timeout_seconds=7200, progre
           min(loops, current_loop - 1)
         )
 
-      percent = int((loops_completed / loops) * 100)
+        percent = int((loops_completed / loops) * 100)
 
-      send_progress(line.strip(), percent)
+        send_progress(
+          f"Suoritetaan kierrosta {current_loop}/{loops}",
+          percent
+        )
 
     # Odotetaan prosessin päättymistä
     exit_code = process.wait()

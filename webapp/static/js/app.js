@@ -638,8 +638,10 @@ async function updateStatus() {
     if (data.current_test === "memory_stress" && data.current_progress) {
       const progress = data.current_progress
 
-      currentTestText.textContent = "RAM-muistitesti: " + progress.message
-      progressText.textContent = `Muistitesti: ${progress.loops_completed} / ` + `${progress.loops_total} kierrosta (${progress.percent} %)`
+      currentTestText.textContent = "RAM-muistitesti käynnissä"
+      progressText.textContent =
+        `RAM-muistitesti: ${progress.loops_completed} / `
+        + `${progress.loops_total} kierrosta (${progress.percent} %)`
 
       progressBar.style.width = progress.percent + "%"
 
