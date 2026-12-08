@@ -13,6 +13,8 @@ DATABASE_PATH = (
   / "pc_diagnostics.db"
 )
 
+print(f"Käytössä oleva tietokanta: {DATABASE_PATH.resolve()}")
+
 # Tietokannan ja taulujen luonti
 def init_database():
   # Luodaan data kansio jos sitä ei vielä ole olemassa

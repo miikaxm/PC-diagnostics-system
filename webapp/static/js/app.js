@@ -38,6 +38,7 @@ const refreshHistoryButton = document.getElementById("refresh-history");
 const HISTORY_PAGE_SIZE = 5;
 let historyRuns = [];
 let visibleHistoryCount = HISTORY_PAGE_SIZE;
+let historyUpdatedForRun = null;
 
 // Palauttaa testien valintaruudut
 function getCheckBoxes() {
@@ -845,6 +846,15 @@ async function updateStatus() {
     }
 
     const data = await response.json();
+
+    if (
+      data.status === "finished"
+      && data.run_id
+      && historyUpdatedForRun !== data.run_id
+    ) {
+      historyUpdatedForRun = data.run_id;
+      await loadHistory();
+    }
 
     // Päivitetään valmistuneiden testien prosenttiosuus
     const percentage = data.total > 0
