@@ -245,6 +245,24 @@ def index():
     for test_id in TESTS
   ]
 
+  # Nollataan edellisen testiajon tila, jos testejä ei parhaillaan suoriteta
+  with state_lock:
+    if test_state["status"] != "running":
+      test_state.update({
+        "status": "idle",
+        "selected_tests": [],
+        "current_test": None,
+        "current_progress": None,
+        "completed": 0,
+        "total": 0,
+        "results": [],
+        "run_id": None,
+        "saved_file": None,
+        "database_saved": False,
+        "database_error": None,
+        "error": None
+      })
+
   return render_template("index.html", tests=tests)
 
 

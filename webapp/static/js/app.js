@@ -688,6 +688,18 @@ async function startTests() {
   setRunning(true);
   message.textContent = "";
 
+  // Tyhjennetään edellisen testiajon tiedot käyttöliittymästä
+  testProgress.replaceChildren();
+  resultsContainer.replaceChildren();
+
+  progressBar.style.width = "0%";
+  progressContainer.setAttribute("aria-valuenow", "0");
+  progressText.textContent = "Testejä valmistellaan...";
+
+  statusText.textContent = "Testejä valmistellaan...";
+  currentTestText.textContent = "Valmistellaan testejä...";
+  savedFileText.textContent = "";
+
   try {
     const response = await fetch("/api/start", {
       method: "POST",
@@ -824,7 +836,9 @@ function renderResults(results) {
 // Haetaan testien tila Flask-palvelimelta
 async function updateStatus() {
   try {
-    const response = await fetch("/api/status");
+    const response = await fetch("/api/status", {
+      cache: "no-store"
+    });
 
     if (!response.ok) {
       throw new Error("Tilatietoja ei saatu.");
