@@ -20,7 +20,7 @@ TESTS = {
 }
 
 # Testien ajo
-def run_tests(selected_tests=None, smart_device=None, progress_callback=None):
+def run_tests(selected_tests=None, smart_device=None, progress_callback=None, memory_loops=4, cpu_duration_minutes=5, gpu_duration_minutes=5):
   if selected_tests is None:
     selected_tests = []
 
@@ -48,7 +48,18 @@ def run_tests(selected_tests=None, smart_device=None, progress_callback=None):
       if test_name == "smart":
         result = test_function(device_path=smart_device)
       elif test_name == "memory_stress":
-        result = test_function(progress_callback=progress_callback)
+        result = test_function(
+          loops=memory_loops,
+          progress_callback=progress_callback
+        )
+      elif test_name == "cpu_stress":
+        result = test_function(
+          duration_seconds=cpu_duration_minutes * 60
+        )
+      elif test_name == "gpu_stress":
+        result = test_function(
+          duration_seconds=gpu_duration_minutes * 60
+        )
       else:
         result = test_function()
 

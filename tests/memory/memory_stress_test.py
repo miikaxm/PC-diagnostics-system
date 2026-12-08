@@ -39,7 +39,7 @@ def run_memory_stress_test(memory_mb=None, loops=4, timeout_seconds=7200, progre
     return result
 
   #Tarkistetaan asetukset. Testikierrosten määrä
-  if type(loops) is not int or not 1 <= loops <= 10:
+  if type(loops) is not int or not 1 <= loops <= 4:
     result["message"] = "Virheellinen testikierrosten määrä"
     return result
 

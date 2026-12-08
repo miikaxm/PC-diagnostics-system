@@ -21,6 +21,14 @@ const smartCheckbox = document.querySelector(
 const smartOptions = document.getElementById("smart-options");
 const smartDevice = document.getElementById("smart-device");
 const smartDeviceMessage = document.getElementById("smart-device-message");
+const memoryLoops = document.getElementById("memory-loops");
+const memoryLoopsOptions = document.getElementById("memory-loops-options");
+
+const cpuDurationOptions = document.getElementById("cpu-duration-options");
+const cpuDuration = document.getElementById("cpu-duration");
+
+const gpuDurationOptions = document.getElementById("gpu-duration-options");
+const gpuDuration = document.getElementById("gpu-duration");
 
 const historyList = document.getElementById("history-list");
 const historyMessage = document.getElementById("history-message");
@@ -34,6 +42,43 @@ function getCheckBoxes() {
     document.querySelectorAll(".test-checkbox")
   );
 }
+
+function updateMemoryLoopsVisibility() {
+  const memoryTestSelected = getCheckBoxes().some(
+    box => box.value === "memory_stress" && box.checked
+  );
+
+  memoryLoopsOptions.hidden = !memoryTestSelected;
+}
+
+getCheckBoxes().forEach(box => {
+  box.addEventListener("change", updateMemoryLoopsVisibility);
+});
+
+function updateCpuDurationVisibility() {
+  const cpuTestSelected = getCheckBoxes().some(
+    box => box.value === "cpu_stress" && box.checked
+  );
+
+  cpuDurationOptions.hidden = !cpuTestSelected;
+}
+
+function updateGpuDurationVisibility() {
+  const gpuTestSelected = getCheckBoxes().some(
+    box => box.value === "gpu_stress" && box.checked
+  );
+
+  gpuDurationOptions.hidden = !gpuTestSelected;
+}
+
+getCheckBoxes().forEach(box => {
+  box.addEventListener("change", updateCpuDurationVisibility);
+  box.addEventListener("change", updateGpuDurationVisibility);
+});
+
+updateCpuDurationVisibility();
+updateGpuDurationVisibility();
+updateMemoryLoopsVisibility();
 
 // Palauttaa testin käyttöliittymässä näkyvän nimen
 function getTestName(testId) {
@@ -51,7 +96,9 @@ function selectAll() {
   });
 
   updateSmartVisibility()
-
+  updateMemoryLoopsVisibility();
+  updateCpuDurationVisibility();
+  updateGpuDurationVisibility();
   smartDevice.value = "__all__"
 }
 
@@ -62,6 +109,9 @@ function clearAll() {
   });
 
   updateSmartVisibility()
+  updateMemoryLoopsVisibility();
+  updateCpuDurationVisibility();
+  updateGpuDurationVisibility();
   smartDevice.value = ""
 }
 
@@ -77,10 +127,13 @@ function setRunning(running) {
   startButton.disabled = running;
   selectAllButton.disabled = running;
   clearAllButton.disabled = running;
+  cpuDuration.disabled = running;
+  gpuDuration.disabled = running;
 
   getCheckBoxes().forEach(box => {
     box.disabled = running;
   });
+  memoryLoops.disabled = running;
 }
 
 // Ajankohdat selkeästi suomalaiseen muotoon
@@ -480,6 +533,52 @@ async function startTests() {
     return;
   }
 
+  // Tarkistetaan RAM-testin kierrosmäärä
+  const memoryLoopsValue = Number(memoryLoops.value);
+
+  if (
+    selected.includes("memory_stress")
+    && (
+      !Number.isInteger(memoryLoopsValue)
+      || memoryLoopsValue < 1
+      || memoryLoopsValue > 4
+    )
+  ) {
+    message.textContent =
+      "RAM-testin kierrosmäärän pitää olla 1–4.";
+    return;
+  }
+
+    // Tarkistetaan CPU-testin kesto
+  const cpuDurationValue = Number(cpuDuration.value);
+
+  if (
+    selected.includes("cpu_stress")
+    && (
+      !Number.isInteger(cpuDurationValue)
+      || cpuDurationValue < 1
+      || cpuDurationValue > 30
+    )
+  ) {
+    message.textContent = "CPU-testin keston pitää olla 1–30 minuuttia.";
+    return;
+  }
+
+  // Tarkistetaan GPU-testin kesto
+  const gpuDurationValue = Number(gpuDuration.value);
+
+  if (
+    selected.includes("gpu_stress")
+    && (
+      !Number.isInteger(gpuDurationValue)
+      || gpuDurationValue < 1
+      || gpuDurationValue > 30
+    )
+  ) {
+    message.textContent = "GPU-testin keston pitää olla 1–30 minuuttia.";
+    return;
+  }
+
   setRunning(true);
   message.textContent = "";
 
@@ -493,7 +592,16 @@ async function startTests() {
         selected_tests: selected,
         smart_device: selected.includes("smart")
           ? smartDevice.value
-          : null
+          : null,
+        memory_loops: selected.includes("memory_stress")
+          ? memoryLoopsValue
+          : 4,
+        cpu_duration_minutes: selected.includes("cpu_stress")
+          ? cpuDurationValue
+          : 5,
+        gpu_duration_minutes: selected.includes("gpu_stress")
+          ? gpuDurationValue
+          : 5
       })
     });
 
@@ -793,7 +901,7 @@ async function loadHardwareInfo() {
     // Muodostetaan akun tiedot
     const batteryDetails = [
       ["Akku: ", battery.detected === true
-        ? `Tunnistettu (${battery.percent})`
+        ? `Tunnistettu (${battery.percent} %)`
         : "Ei tunnistettu"]
     ]
 

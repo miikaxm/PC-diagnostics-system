@@ -112,7 +112,7 @@ def build_test_jobs(selected_tests, smart_device):
 
   return jobs
 
-def execute_tests(test_jobs, run_id, timestamp):
+def execute_tests(test_jobs, run_id, timestamp, memory_loops, cpu_duration_minutes, gpu_duration_minutes):
   # Lista testien tuloksille
   results = []
 
@@ -131,7 +131,14 @@ def execute_tests(test_jobs, run_id, timestamp):
           test_state["current_progress"] = progress
 
       # Suoritetaan testi lukituksen ulkopuolella
-      test_run = run_tests([test_name], smart_device=disk_id, progress_callback=update_progress if test_name == "memory_stress" else None)
+      test_run = run_tests(
+        [test_name],
+        smart_device=disk_id,
+        progress_callback=update_progress if test_name == "memory_stress" else None,
+        memory_loops=memory_loops if test_name == "memory_stress" else None,
+        cpu_duration_minutes=cpu_duration_minutes,
+        gpu_duration_minutes=gpu_duration_minutes
+      )
 
       # Tallennetaan SMART-tulokseen tieto testatusta levystä
       if test_name == "smart":
@@ -267,8 +274,38 @@ def start_tests():
       "error": "Tuntematon testi valinassa"
     }), 400
 
-  # Poistetaan mahdolliset kaksoisvalinnat
-  selected = list(dict.fromkeys(selected))
+    # RAM-testin kierrosmäärä
+  memory_loops = 4
+
+  if "memory_stress" in selected:
+    memory_loops = data.get("memory_loops", 4)
+
+    if type(memory_loops) is not int or not 1 <= memory_loops <= 4:
+      return jsonify({
+        "error": "RAM-testin kierrosmäärän pitää olla kokonaisluku väliltä 1–4"
+      }), 400
+
+    # CPU-testin kesto
+  cpu_duration_minutes = 5
+
+  if "cpu_stress" in selected:
+    cpu_duration_minutes = data.get("cpu_duration_minutes", 5)
+
+    if type(cpu_duration_minutes) is not int or not 1 <= cpu_duration_minutes <= 30:
+      return jsonify({
+        "error": "CPU-testin keston pitää olla kokonaisluku väliltä 1–30"
+      }), 400
+
+  # GPU-testin kesto
+  gpu_duration_minutes = 5
+
+  if "gpu_stress" in selected:
+    gpu_duration_minutes = data.get("gpu_duration_minutes", 5)
+
+    if type(gpu_duration_minutes) is not int or not 1 <= gpu_duration_minutes <= 30:
+      return jsonify({
+        "error": "GPU-testin keston pitää olla kokonaisluku väliltä 1–30"
+      }), 400
 
   run_id = str(uuid4())
   timestamp = datetime.now().astimezone().isoformat()
@@ -318,7 +355,7 @@ def start_tests():
     # suoritetaan testi erillisessä säikeessä
     worker = threading.Thread(
       target=execute_tests,
-      args=(test_jobs, run_id, timestamp),
+      args=(test_jobs, run_id, timestamp, memory_loops, cpu_duration_minutes, gpu_duration_minutes),
       daemon=True
     )
 

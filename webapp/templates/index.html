@@ -43,6 +43,37 @@
         {% endfor %}
       </div>
 
+      <!-- Ram testin pituuden valinta -->
+      <div id="memory-loops-options" class="duration-item" hidden>
+        <label for="memory-loops">
+          RAM-testin kierrosten määrä
+        </label>
+
+        <input
+          type="number"
+          id="memory-loops"
+          value="4"
+          min="1"
+          max="4"
+          step="1"
+        >
+        <small>Valitse RAM-testin kierrokset 1-4 kierrosta.</small>
+      </div>
+
+      <!-- Cpu testin pituuden kesto -->
+      <div id="cpu-duration-options" class="duration-item" hidden>
+        <label for="cpu-duration">CPU-testin kesto (minuuttia)</label>
+        <input type="number" id="cpu-duration" value="5" min="1" max="30" step="1">
+        <small>Valitse CPU-testin kesto 1–30 minuuttia.</small>
+      </div>
+      
+      <!-- GPU testin pituuden kesto -->
+      <div id="gpu-duration-options" class="duration-item" hidden>
+        <label for="gpu-duration">GPU-testin kesto (minuuttia)</label>
+        <input type="number" id="gpu-duration" value="5" min="1" max="30" step="1">
+        <small>Valitse GPU-testin kesto 1–30 minuuttia.</small>
+      </div>
+
       <!-- Levyn valinta -->
        <div id="smart-options" class="smart-options" hidden>
         <label for="smart-device">
@@ -141,21 +172,6 @@
           <div id="history-details-content"></div>
         </div>
        </section>
-
-      <!-- Ilmoitetaan että memtest86 käynnistyy boot menusta erikseen -->
-      <section class="card">
-        <h2>Perusteellinen RAM-testi</h2>
-      
-        <p>
-          MemTest86+ voidaan käynnistää erikseen
-          USB-SSD:n GRUB-käynnistysvalikosta.
-        </p>
-      
-        <p>
-          Sen tuloksia ei vielä tallenneta automaattisesti
-          tähän käyttöliittymään.
-        </p>
-      </section>
   </main>
 </body>
 </html>

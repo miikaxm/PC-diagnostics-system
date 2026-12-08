@@ -12,7 +12,30 @@ PROTECTED_MOUNTS = {
   "/diagnostics-data"
 }
 
+def get_device_children(device):
+  if not isinstance(device, dict):
+    raise RuntimeError(
+      "Levytietojen rakenne on virheellinen: odotettiin sanakirjaa"
+    )
+
+  children = device.get("children") or []
+
+  if not isinstance(children, list):
+    raise RuntimeError(
+      "Levytietojen osiopuun rakenne on virheellinen"
+    )
+
+  if any(not isinstance(child, dict) for child in children):
+    raise RuntimeError(
+      "Levytietojen osiot eivät ole odotetussa muodossa"
+    )
+
+  return children
+
 def has_protected_mount(device):
+  if not isinstance(device, dict):
+    raise RuntimeError("Levytietojen rakenne on virheellinen")
+
   # Tarkistetaan levyn ja sen osioiden liitospisteet
   mounts = device.get("mountpoints") or []
 
@@ -22,7 +45,7 @@ def has_protected_mount(device):
   if any(mount in PROTECTED_MOUNTS for mount in mounts):
     return True
 
-  for child in device.get("children", []):
+  for child in get_device_children(device):
     if has_protected_mount(child):
       return True
 
@@ -89,7 +112,27 @@ def list_smart_disks():
   )
 
   data = json.loads(completed.stdout)
-  devices = data.get("blockdevices", [])
+
+  if isinstance(data, dict):
+    devices = data.get("blockdevices", [])
+
+  elif isinstance(data, list):
+    devices = data
+
+  else:
+    raise RuntimeError(
+      "lsblk palautti levytiedot tuntemattomassa muodossa"
+    )
+
+  if not isinstance(devices, list):
+    raise RuntimeError(
+      "lsblk palautti virheellisen levytietolistan"
+    )
+
+  if any(not isinstance(device, dict) for device in devices):
+    raise RuntimeError(
+      "lsblk palautti levyjä odottamattomassa muodossa"
+    )
 
   
   # jos debian juuriosiota ei tunnisteta niin levyvalinta estetään turvallisuussyistä
@@ -154,6 +197,9 @@ def list_smart_disks():
   return disks
 
 def has_root_mount(device):
+  if not isinstance(device, dict):
+    raise RuntimeError("Levytietojen rakenne on virheellinen")
+
   mounts = device.get("mountpoints") or []
 
   if isinstance(mounts, str):
@@ -164,16 +210,19 @@ def has_root_mount(device):
 
   return any(
     has_root_mount(child)
-    for child in device.get("children", [])
+    for child in get_device_children(device)
   )
 
 def has_root_device(device, root_device_id):
+  if not isinstance(device, dict):
+    raise RuntimeError("Levytietojen rakenne on virheellinen")
+  
   # Tarkistetaan vastaako laitteen id debianin juuriosiota
   if device.get("maj:min") == root_device_id:
     return True
 
   # tarkistetaan myös levyn mahdolliset osiot ja alilaitteet
-  for child in device.get("children") or []:
+  for child in get_device_children(device):
     if has_root_device(child, root_device_id):
       return True
 
