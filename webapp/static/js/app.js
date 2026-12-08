@@ -32,9 +32,12 @@ const gpuDuration = document.getElementById("gpu-duration");
 
 const historyList = document.getElementById("history-list");
 const historyMessage = document.getElementById("history-message");
-const historyDetails = document.getElementById("history-details");
-const historyDetailsContent = document.getElementById("history-details-content");
+const historyLoadMoreButton = document.getElementById("history-load-more");
 const refreshHistoryButton = document.getElementById("refresh-history");
+
+const HISTORY_PAGE_SIZE = 5;
+let historyRuns = [];
+let visibleHistoryCount = HISTORY_PAGE_SIZE;
 
 // Palauttaa testien valintaruudut
 function getCheckBoxes() {
@@ -178,17 +181,172 @@ function createHistoryDetail(label, value) {
   return row;
 }
 
-// Ladataan aiemmat testitulokset käyttöliittymään näkyviin
+// Luodaan näkyvät testikerrat historiaan
+function renderHistoryList() {
+  historyList.replaceChildren();
+
+  const visibleRuns = historyRuns.slice(
+    0,
+    visibleHistoryCount
+  );
+
+  for (const run of visibleRuns) {
+    const item = document.createElement("div");
+    item.className = "history-item";
+
+    const info = document.createElement("div");
+    info.className = "history-item-info";
+
+    info.appendChild(
+      createHistoryText(
+        "strong",
+        run.hostname || "Tuntematon tietokone"
+      )
+    );
+
+    info.appendChild(
+      createHistoryText(
+        "span",
+        formatHistoryDate(run.started_at)
+      )
+    );
+
+    info.appendChild(
+      createHistoryText(
+        "span",
+        `Testejä: ${run.test_count}`
+      )
+    );
+
+    const actions = document.createElement("div");
+    actions.className = "history-item-actions";
+
+    const status = createHistoryText(
+      "span",
+      run.status,
+      "history-status"
+    );
+
+    status.dataset.status = run.status;
+
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = "Näytä tulokset";
+
+    // Luodaan testikerran poistopainike
+    const deleteButton = document.createElement("button");
+    deleteButton.type = "button";
+    deleteButton.textContent = "Poista";
+
+    // Poistetaan testikerta tietokannasta
+    deleteButton.addEventListener("click", async () => {
+      const confirmed = window.confirm(
+        "Haluatko varmasti poistaa tämän testikerran? "
+        + "Poistamista ei voi perua."
+      );
+
+      if (!confirmed) {
+        return;
+      }
+
+      deleteButton.disabled = true;
+
+      try {
+        const response = await fetch(
+          `/api/history/${encodeURIComponent(run.run_id)}`,
+          {
+            method: "DELETE"
+          }
+        );
+
+        const data = await response.json();
+
+        if (!response.ok) {
+          throw new Error(
+            data.error || "Testikerran poistaminen epäonnistui"
+          );
+        }
+
+        // Poistetaan testikerta myös selaimen historiasta
+        historyRuns = historyRuns.filter(
+          item => item.run_id !== run.run_id
+        );
+
+        // Päivitetään historiassa näkyvä testikertojen määrä
+        historyMessage.textContent = historyRuns.length > 0
+          ? `Tallennettuja testikertoja: ${historyRuns.length}`
+          : "Aikaisempia diagnostiikkakertoja ei vielä ole.";
+
+        // Päivitetään näkymä
+        renderHistoryList();
+
+      } catch (error) {
+        historyMessage.textContent = error.message;
+        deleteButton.disabled = false;
+      }
+    });
+
+    // Luodaan tarkempien tulosten alue kyseisen testikerran alle
+    const detailsContainer = document.createElement("div");
+    detailsContainer.className = "history-details";
+    detailsContainer.hidden = true;
+
+    const detailsContent = document.createElement("div");
+    detailsContent.className = "history-details-content";
+
+    detailsContainer.appendChild(detailsContent);
+
+    // Avataan tai suljetaan kyseisen testikerran tulokset
+    button.addEventListener("click", async () => {
+      const opening = detailsContainer.hidden;
+
+      detailsContainer.hidden = !opening;
+
+      button.textContent = opening
+        ? "Piilota tulokset"
+        : "Näytä tulokset";
+
+      // Haetaan tulokset vain ensimmäisellä avauskerralla
+      if (
+        opening
+        && detailsContainer.dataset.loaded !== "true"
+      ) {
+        detailsContainer.dataset.loaded = "true";
+
+        await loadHistoryDetails(
+          run.run_id,
+          detailsContent
+        );
+      }
+    });
+
+    actions.appendChild(status);
+    actions.appendChild(button);
+    actions.appendChild(deleteButton);
+
+    item.appendChild(info);
+    item.appendChild(actions);
+
+    historyList.appendChild(item);
+    historyList.appendChild(detailsContainer);
+  }
+
+  // Näytetään lisää -painike vain jos historiassa on lisää testikertoja
+  historyLoadMoreButton.hidden =
+    historyRuns.length <= visibleHistoryCount;
+}
+
+
+// Ladataan aiemmat testitulokset käyttöliittymään
 async function loadHistory() {
   historyMessage.textContent = "Haetaan testihistoriaa...";
   historyList.replaceChildren();
+  historyLoadMoreButton.hidden = true;
 
   try {
-    // Haetaan testihistoria
     const response = await fetch("/api/history");
     const data = await response.json();
 
-    // Jos hakeminen ei onnistu ilmoitetaan siitä
     if (!response.ok) {
       throw new Error(
         data.error || "Testihistorian hakeminen epäonnistui"
@@ -197,78 +355,22 @@ async function loadHistory() {
 
     const runs = data.runs || [];
 
-    // Jos testikertoja ei vielä ole niin ilmoitetaan siitä
-    if (runs.length === 0) {
+    // Käytetään tietokannan valmiiksi järjestämää testihistoriaa
+    historyRuns = runs;
+
+    // Aloitetaan aina viidestä uusimmasta testikerrasta
+    visibleHistoryCount = HISTORY_PAGE_SIZE;
+
+    if (historyRuns.length === 0) {
       historyMessage.textContent =
         "Aikaisempia diagnostiikkakertoja ei vielä ole.";
-      historyDetails.hidden = true;
       return;
     }
 
-    // asetetaan historyMessage elementin tekstiksti aiempien testikertojen määrä
     historyMessage.textContent =
-      `Tallennettuja testikertoja: ${runs.length}`;
+      `Tallennettuja testikertoja: ${historyRuns.length}`;
 
-    // Käydään kaikki testikerrat läpi ja tehdään niille omat html elementit
-    for (const run of runs) {
-      const item = document.createElement("div");
-      item.className = "history-item";
-
-      const info = document.createElement("div");
-      info.className = "history-item-info";
-
-      // Lisätään tietokone nimi, aloitusaika ja testien määrä
-      info.appendChild(
-        createHistoryText(
-          "strong",
-          run.hostname || "Tuntematon tietokone"
-        )
-      );
-
-      info.appendChild(
-        createHistoryText(
-          "span",
-          formatHistoryDate(run.started_at)
-        )
-      );
-
-      info.appendChild(
-        createHistoryText(
-          "span",
-          `Testejä: ${run.test_count}`
-        )
-      );
-
-      const actions = document.createElement("div");
-      actions.className = "history-item-actions";
-
-      const status = createHistoryText(
-        "span",
-        run.status,
-        "history-status"
-      );
-
-      // Asetetaan testikerran status esim. PASS
-      status.dataset.status = run.status;
-
-      // Näpppi testikerran tarkemmille tiedoille
-      const button = document.createElement("button");
-      button.type = "button";
-      button.textContent = "Näytä tulokset";
-
-      // Ladataan testikerran tarkemmat tiedot kun nappia painetaan
-      button.addEventListener("click", () => {
-        loadHistoryDetails(run.run_id);
-      });
-
-      actions.appendChild(status);
-      actions.appendChild(button);
-
-      item.appendChild(info);
-      item.appendChild(actions);
-
-      historyList.appendChild(item);
-    }
+    renderHistoryList();
 
   } catch (error) {
     historyMessage.textContent = error.message;
@@ -276,12 +378,10 @@ async function loadHistory() {
 }
 
 // Ladataan testikerran tarkemmat tiedot
-async function loadHistoryDetails(runId) {
-  // Asetetaan tarkemmat tiedot näkyväksi
-  historyDetails.hidden = false;
-  historyDetailsContent.replaceChildren();
+async function loadHistoryDetails(runId, detailsContent) {
+  detailsContent.replaceChildren();
 
-  historyDetailsContent.appendChild(
+  detailsContent.appendChild(
     createHistoryText("p", "Haetaan testikerran tietoja...")
   );
 
@@ -300,31 +400,31 @@ async function loadHistoryDetails(runId) {
       );
     }
 
-    historyDetailsContent.replaceChildren();
+    detailsContent.replaceChildren();
 
     // Asetetaan tietokoneen malli, aloitusaika, valmistumisaika sekä yhteenveto statuksesta
-    historyDetailsContent.appendChild(
+    detailsContent.appendChild(
       createHistoryDetail(
         "Tietokone",
         run.hostname || "Tuntematon"
       )
     );
 
-    historyDetailsContent.appendChild(
+    detailsContent.appendChild(
       createHistoryDetail(
         "Aloitusaika",
         formatHistoryDate(run.timestamp)
       )
     );
 
-    historyDetailsContent.appendChild(
+    detailsContent.appendChild(
       createHistoryDetail(
         "Valmistumisaika",
         formatHistoryDate(run.finished_at)
       )
     );
 
-    historyDetailsContent.appendChild(
+    detailsContent.appendChild(
       createHistoryDetail(
         "Yhteenveto",
         run.status
@@ -382,7 +482,7 @@ async function loadHistoryDetails(runId) {
 
         section.appendChild(card)
       }
-      historyDetailsContent.appendChild(section)
+      detailsContent.appendChild(section)
     }
 
     // Käydään jokainen tulos läpi ja luodaan niistä html elementit
@@ -430,13 +530,13 @@ async function loadHistoryDetails(runId) {
       details.appendChild(pre);
 
       card.appendChild(details);
-      historyDetailsContent.appendChild(card);
+      detailsContent.appendChild(card);
     }
 
   } catch (error) {
-    historyDetailsContent.replaceChildren();
+    detailsContent.replaceChildren();
 
-    historyDetailsContent.appendChild(
+    detailsContent.appendChild(
       createHistoryText("p", error.message)
     );
   }
@@ -447,6 +547,12 @@ refreshHistoryButton.addEventListener(
   "click",
   loadHistory
 );
+
+// Nappi näyttämään lisää testihistoriaa
+historyLoadMoreButton.addEventListener("click", () => {
+  visibleHistoryCount += HISTORY_PAGE_SIZE;
+  renderHistoryList();
+});
 
 loadHistory();
 

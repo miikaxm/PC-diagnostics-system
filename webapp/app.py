@@ -20,7 +20,8 @@ from engine.storage_devices import (
 from engine.database import (
   save_test_run,
   list_test_runs,
-  get_test_run
+  get_test_run,
+  delete_test_run
 )
 
 from engine.inventory import collect_hardware_info
@@ -458,6 +459,24 @@ def get_history_details(run_id):
       "error": f"Testikerran tietoja ei saatu haettua: {error}"
     }), 503
 
+@app.route("/api/history/<run_id>", methods=["DELETE"])
+def delete_history_run(run_id):
+  try:
+    deleted = delete_test_run(run_id)
+
+    if not deleted:
+      return jsonify({
+        "error": "Testikertaa ei löytynyt"
+      }), 404
+
+    return jsonify({
+      "message": "Testikerta poistettu"
+    })
+
+  except Exception as error:
+    return jsonify({
+      "error": f"Testikertaa ei voitu poistaa: {error}"
+    }), 503
 
 if __name__ == "__main__":
   app.run(

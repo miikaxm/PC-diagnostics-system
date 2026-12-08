@@ -275,7 +275,7 @@ def list_test_runs(limit=50):
       LEFT JOIN test_results
         ON test_results.run_id = test_runs.run_id
       GROUP BY test_runs.run_id
-      ORDER BY test_runs.started_at DESC
+      ORDER BY computers.id DESC
       LIMIT ?
       """,
       (limit,)
@@ -359,6 +359,63 @@ def get_test_run(run_id):
       for row in result_rows
     ]
   }
+
+# Poistaa testikerran ja siihen liittyvät tiedot tietokannasta
+def delete_test_run(run_id):
+  init_database()
+
+  with closing(sqlite3.connect(DATABASE_PATH)) as connection:
+    connection.execute("PRAGMA foreign_keys = ON")
+
+    with connection:
+      # Selvitetään testikertaan liittyvän tietokoneen tunniste
+      row = connection.execute(
+        """
+        SELECT computer_id
+        FROM test_runs
+        WHERE run_id = ?
+        """,
+        (run_id,)
+      ).fetchone()
+
+      if row is None:
+        return False
+
+      computer_id = row[0]
+
+      # Poistetaan testikerran diagnoosi
+      connection.execute(
+        "DELETE FROM diagnoses WHERE run_id = ?",
+        (run_id,)
+      )
+
+      # Poistetaan yksittäiset testitulokset
+      connection.execute(
+        "DELETE FROM test_results WHERE run_id = ?",
+        (run_id,)
+      )
+
+      # Poistetaan itse testikerta
+      connection.execute(
+        "DELETE FROM test_runs WHERE run_id = ?",
+        (run_id,)
+      )
+
+      # Poistetaan tietokoneen tiedot, jos niitä ei enää käytetä
+      connection.execute(
+        """
+        DELETE FROM computers
+        WHERE id = ?
+        AND NOT EXISTS (
+          SELECT 1
+          FROM test_runs
+          WHERE computer_id = ?
+        )
+        """,
+        (computer_id, computer_id)
+      )
+
+  return True
 
 # Tallentaa testikerran diagnoosin tietokantaan
 def save_diagnosis(run_id, diagnosis):

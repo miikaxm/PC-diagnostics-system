@@ -788,7 +788,7 @@ def summarize_gpu_temperature_samples(samples):
 
   return summaries
 
-def run_gpu_stress_test():
+def run_gpu_stress_test(duration_seconds=300):
   # Tulokset
   result = {
     "test_id": "gpu_stress",
@@ -865,7 +865,7 @@ def run_gpu_stress_test():
 
   # Suoritetaan glmark2 testisarjaa jatkuvasti rajatun ajan
   window_size = "800x600"
-  stress_duration_seconds = 300
+  stress_duration_seconds = duration_seconds
   shutdown_grace_seconds = 10
 
   command = [

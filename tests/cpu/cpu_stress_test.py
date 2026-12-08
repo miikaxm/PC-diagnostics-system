@@ -173,7 +173,7 @@ def read_cpu_throttling():
 
   return throttling
 
-def run_cpu_stress_test():
+def run_cpu_stress_test(duration_seconds=300):
   
   # Tulokset
   result = {
@@ -198,7 +198,7 @@ def run_cpu_stress_test():
     return result
 
   # Asetetaan testin kesto (sek), työprosessit sekä cpu:n kuorma
-  duration = 300
+  duration = duration_seconds
   workers = (
     len(os.sched_getaffinity(0))
     if hasattr(os, "sched_getaffinity")
@@ -297,7 +297,7 @@ def run_cpu_stress_test():
     monitor_thread.start()
 
     # Odotetaan max 330sec testin valmistumiseksi ja sen jälkeen tallennetaan tulosteet stdout, stderr muuttujiin
-    stdout, stderr = process.communicate(timeout=330)
+    stdout, stderr = process.communicate(timeout=duration + 30)
 
     # Testiin kulunut aika
     elapsed = round(time.monotonic() - start_time, 2)
