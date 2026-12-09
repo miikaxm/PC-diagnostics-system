@@ -1,5 +1,4 @@
 
-import json
 from datetime import datetime
 from io import BytesIO
 from xml.sax.saxutils import escape
@@ -20,19 +19,74 @@ from reportlab.platypus import (
     TableStyle
 )
 
+# Raportin värit
+PRIMARY = colors.HexColor("#1E3A5F")
+SECONDARY = colors.HexColor("#334155")
+LIGHT_BG = colors.HexColor("#F1F5F9")
+BORDER = colors.HexColor("#CBD5E1")
+TEXT = colors.HexColor("#1E293B")
+MUTED = colors.HexColor("#64748B")
 
-def format_value(value, max_length=600):
+STATUS_COLORS = {
+    "PASS": "#16803C",
+    "NO_FINDINGS": "#16803C",
+    "FAIL": "#C62828",
+    "WARNING": "#D97706",
+    "UNKNOWN": "#64748B"
+}
+
+
+# Testitulosten teknisten kenttien selkokieliset nimet
+DETAIL_LABELS = {
+    "device": "Tallennuslaite",
+    "model": "Malli",
+    "serial_number": "Sarjanumero",
+    "smart_passed": "SMART-terveystila hyväksytty",
+    "smartctl_exit_code": "SMART-ohjelman paluuarvo",
+    "ata_reallocated_sectors": "Uudelleensijoitetut sektorit",
+    "ata_current_pending_sectors": "Odottavat sektorit",
+    "ata_offline_uncorrectable": "Korjaamattomat sektorit",
+
+    "tool": "Testausohjelma",
+    "session_type": "Näyttöistunto",
+    "window_size": "Ikkunan koko",
+    "stress_duration_seconds": "Suunniteltu testiaika (s)",
+    "duration_seconds": "Toteutunut testiaika (s)",
+    "planned_duration_completed": "Suunniteltu testiaika täyttyi",
+    "shutdown_grace_seconds": "Sammutuksen odotusaika (s)",
+    "exit_code": "Ohjelman paluuarvo",
+    "renderer": "Näytönohjain",
+    "opengl_version": "OpenGL-versio",
+    "score": "Suorituskykypisteet",
+
+    "memory_mb": "Testattu RAM-muistin määrä",
+    "available_memory_mb": "Käytettävissä ollut RAM-muisti",
+    "loops": "Testikierrokset",
+    "timeout_seconds": "Testin aikaraja",
+
+    "temperature_monitoring_available": "Lämpötilaseuranta käytössä",
+    "temperature_monitoring_sample_count": "Lämpötilanäytteitä",
+    "temperature_monitoring_interval_seconds": "Näytteenottoväli (s)"
+}
+
+
+def format_value(value, max_length=500):
+    """Muuttaa arvon turvalliseksi PDF-tekstiksi."""
+
     if value is None:
-        text = "-"
+        text = "Ei tietoa"
 
-    elif isinstance(value, (dict, list, tuple)):
-        try:
-            text = json.dumps(
-                value,
-                ensure_ascii=False
-            )
-        except (TypeError, ValueError):
-            text = str(value)
+    elif isinstance(value, bool):
+        text = "Kyllä" if value else "Ei"
+
+    elif isinstance(value, (list, tuple)):
+        text = ", ".join(str(item) for item in value)
+
+    elif isinstance(value, dict):
+        text = ", ".join(
+            f"{key}: {item}"
+            for key, item in value.items()
+        )
 
     else:
         text = str(value)
@@ -40,37 +94,76 @@ def format_value(value, max_length=600):
     if len(text) > max_length:
         text = text[:max_length] + "..."
 
-    return escape(text).replace("\n", "<br/>")
+    return "<br/>".join(
+        escape(line)
+        for line in text.splitlines()
+    )
 
 
 def format_timestamp(value):
+    """Muuttaa aikaleiman suomalaiseen muotoon."""
+
     if not value:
         return "Ei tiedossa"
 
     try:
-        timestamp = datetime.fromisoformat(value)
-        return timestamp.astimezone().strftime(
-            "%d.%m.%Y %H:%M:%S"
+        timestamp = datetime.fromisoformat(
+            str(value).replace("Z", "+00:00")
         )
+
+        timestamp = timestamp.astimezone()
+
+        return timestamp.strftime("%d.%m.%Y %H:%M:%S")
+
     except (TypeError, ValueError):
         return str(value)
 
 
 def get_status_color(status):
-    colors_by_status = {
-        "PASS": "#16803C",
-        "FAIL": "#C62828",
-        "WARNING": "#D97706",
-        "UNKNOWN": "#64748B"
-    }
+    """Palauttaa testin tilaa vastaavan värin."""
 
-    return colors_by_status.get(
-        str(status).upper(),
-        "#64748B"
+    return STATUS_COLORS.get(
+        str(status or "UNKNOWN").upper(),
+        STATUS_COLORS["UNKNOWN"]
     )
 
 
+def get_overall_status(test_run):
+    """Selvittää testiajon lopputuloksen."""
+
+    status = test_run.get("status")
+
+    if status:
+        return str(status).upper()
+
+    results = test_run.get("results", [])
+
+    if not results:
+        return "UNKNOWN"
+
+    statuses = {
+        str(result.get("status", "UNKNOWN")).upper()
+        for result in results
+    }
+
+    if "FAIL" in statuses:
+        return "FAIL"
+
+    if "WARNING" in statuses:
+        return "WARNING"
+
+    if "UNKNOWN" in statuses:
+        return "UNKNOWN"
+
+    if statuses == {"PASS"}:
+        return "PASS"
+
+    return "UNKNOWN"
+
+
 def status_paragraph(status, style):
+    """Luo värillisen tilatekstin."""
+
     status = str(status or "UNKNOWN").upper()
     color = get_status_color(status)
 
@@ -80,13 +173,106 @@ def status_paragraph(status, style):
     )
 
 
+def create_styles():
+    """Luo PDF-raportin tekstityylit."""
+
+    styles = getSampleStyleSheet()
+
+    styles.add(ParagraphStyle(
+        name="report_title",
+        parent=styles["Title"],
+        fontName="Helvetica-Bold",
+        fontSize=23,
+        leading=28,
+        alignment=TA_CENTER,
+        textColor=PRIMARY,
+        spaceAfter=2 * mm
+    ))
+
+    styles.add(ParagraphStyle(
+        name="report_subtitle",
+        parent=styles["Normal"],
+        fontName="Helvetica",
+        fontSize=10,
+        leading=14,
+        alignment=TA_CENTER,
+        textColor=MUTED,
+        spaceAfter=7 * mm
+    ))
+
+    styles.add(ParagraphStyle(
+        name="section",
+        parent=styles["Heading2"],
+        fontName="Helvetica-Bold",
+        fontSize=14,
+        leading=18,
+        textColor=PRIMARY,
+        spaceBefore=5 * mm,
+        spaceAfter=3 * mm,
+        keepWithNext=True
+    ))
+
+    styles.add(ParagraphStyle(
+        name="subsection",
+        parent=styles["Heading3"],
+        fontName="Helvetica-Bold",
+        fontSize=10,
+        leading=14,
+        textColor=SECONDARY,
+        spaceBefore=3 * mm,
+        spaceAfter=2 * mm,
+        keepWithNext=True
+    ))
+
+    styles.add(ParagraphStyle(
+        name="report_body",
+        parent=styles["BodyText"],
+        fontName="Helvetica",
+        fontSize=9,
+        leading=13,
+        textColor=TEXT,
+        spaceAfter=2 * mm
+    ))
+
+    styles.add(ParagraphStyle(
+        name="table_cell",
+        parent=styles["BodyText"],
+        fontName="Helvetica",
+        fontSize=8,
+        leading=11,
+        textColor=TEXT
+    ))
+
+    styles.add(ParagraphStyle(
+        name="table_header",
+        parent=styles["BodyText"],
+        fontName="Helvetica-Bold",
+        fontSize=8,
+        leading=11,
+        textColor=colors.white
+    ))
+
+    styles.add(ParagraphStyle(
+        name="small_note",
+        parent=styles["BodyText"],
+        fontName="Helvetica",
+        fontSize=7.5,
+        leading=10,
+        textColor=MUTED
+    ))
+
+    return styles
+
+
 def add_info_table(story, rows, styles):
+    """Lisää selkeän tieto-arvo-taulukon."""
+
     if not rows:
         return
 
     table_data = [[
-        Paragraph("<b>Tieto</b>", styles["table_cell"]),
-        Paragraph("<b>Arvo</b>", styles["table_cell"])
+        Paragraph("Tieto", styles["table_header"]),
+        Paragraph("Arvo", styles["table_header"])
     ]]
 
     for label, value in rows:
@@ -97,27 +283,31 @@ def add_info_table(story, rows, styles):
 
     table = Table(
         table_data,
-        colWidths=[43 * mm, 131 * mm],
-        repeatRows=1
+        colWidths=[49 * mm, 125 * mm],
+        repeatRows=1,
+        hAlign="LEFT"
     )
 
     table.setStyle(TableStyle([
-        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#334155")),
-        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
-        ("BACKGROUND", (0, 1), (-1, -1), colors.HexColor("#F8FAFC")),
-        ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#CBD5E1")),
+        ("BACKGROUND", (0, 0), (-1, 0), SECONDARY),
+        ("BACKGROUND", (0, 1), (-1, -1), colors.white),
+        ("ROWBACKGROUNDS", (0, 1), (-1, -1),
+         [colors.white, LIGHT_BG]),
+        ("GRID", (0, 0), (-1, -1), 0.4, BORDER),
         ("VALIGN", (0, 0), (-1, -1), "TOP"),
-        ("LEFTPADDING", (0, 0), (-1, -1), 6),
-        ("RIGHTPADDING", (0, 0), (-1, -1), 6),
-        ("TOPPADDING", (0, 0), (-1, -1), 5),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 5)
+        ("LEFTPADDING", (0, 0), (-1, -1), 7),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 7),
+        ("TOPPADDING", (0, 0), (-1, -1), 6),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 6)
     ]))
 
     story.append(table)
-    story.append(Spacer(1, 5 * mm))
+    story.append(Spacer(1, 4 * mm))
 
 
 def component_list(items, preferred_keys=("model", "name")):
+    """Muodostaa laitekomponenteista luettavan listan."""
+
     if not items:
         return "Ei tietoja"
 
@@ -128,13 +318,25 @@ def component_list(items, preferred_keys=("model", "name")):
 
     for item in items:
         if isinstance(item, dict):
-            parts = [
-                str(item[key])
-                for key in preferred_keys
-                if item.get(key)
-            ]
+            parts = []
 
-            values.append(", ".join(parts) or str(item))
+            for key in preferred_keys:
+                value = item.get(key)
+
+                if value:
+                    parts.append(str(value))
+
+            if item.get("size_gb") is not None:
+                parts.append(
+                    f'{item["size_gb"]} GB'
+                )
+
+            if item.get("interface"):
+                parts.append(str(item["interface"]))
+
+            values.append(
+                " - ".join(parts) if parts else str(item)
+            )
 
         else:
             values.append(str(item))
@@ -142,7 +344,9 @@ def component_list(items, preferred_keys=("model", "name")):
     return "; ".join(values) if values else "Ei tietoja"
 
 
-def build_hardware_rows(test_run):
+def build_hardware_sections(test_run):
+    """Ryhmittelee laitteistotiedot raporttia varten."""
+
     hardware = test_run.get("hardware") or {}
 
     basic = hardware.get("basic") or {}
@@ -152,6 +356,27 @@ def build_hardware_rows(test_run):
     motherboard = hardware.get("motherboard") or {}
     bios = hardware.get("bios") or {}
     battery = hardware.get("battery") or {}
+
+    if not isinstance(basic, dict):
+        basic = {}
+
+    if not isinstance(cpu, dict):
+        cpu = {}
+
+    if not isinstance(memory, dict):
+        memory = {}
+
+    if not isinstance(computer, dict):
+        computer = {}
+
+    if not isinstance(motherboard, dict):
+        motherboard = {}
+
+    if not isinstance(bios, dict):
+        bios = {}
+
+    if not isinstance(battery, dict):
+        battery = {}
 
     physical_cores = cpu.get("physical_cores")
     logical_threads = cpu.get("logical_threads")
@@ -171,51 +396,349 @@ def build_hardware_rows(test_run):
     else:
         memory_text = "Ei tietoja"
 
-    if battery.get("detected") is True:
-        battery_text = (
-            f"Varaus: {battery.get('percent', 'Ei tietoa')} %, "
-            f"tila: {battery.get('plugged', 'Ei tietoa')}"
+    manufacturer = computer.get("manufacturer")
+    computer_model = computer.get("model")
+
+    if manufacturer and computer_model:
+        computer_name = f"{manufacturer} {computer_model}"
+    else:
+        computer_name = computer_model or manufacturer or "Ei tietoja"
+
+    motherboard_text = " ".join(
+        str(value)
+        for value in (
+            motherboard.get("manufacturer"),
+            motherboard.get("model")
         )
+        if value
+    ) or "Ei tietoja"
+
+    bios_text = " ".join(
+        str(value)
+        for value in (
+            bios.get("manufacturer"),
+            bios.get("version")
+        )
+        if value
+    ) or "Ei tietoja"
+
+    if battery.get("detected") is True:
+        battery_parts = []
+
+        if battery.get("percent") is not None:
+            battery_parts.append(
+                f'Varaus {battery["percent"]} %'
+            )
+
+        if battery.get("plugged") is not None:
+            battery_parts.append(
+                "Latauksessa"
+                if battery["plugged"]
+                else "Ei latauksessa"
+            )
+
+        battery_text = ", ".join(battery_parts) or "Tunnistettu"
+
     else:
         battery_text = "Ei havaittua akkua tai tietoa ei saatavilla"
 
+    network = hardware.get("network_interfaces", [])
+
+    sections = [
+        (
+            "Tietokone ja käyttöjärjestelmä",
+            [
+                ("Tietokone", basic.get("hostname") or test_run.get("hostname")),
+                ("Valmistaja ja malli", computer_name),
+                ("Käyttöjärjestelmä", basic.get("running_os")),
+                ("Käyttöjärjestelmän versio", basic.get("os_version")),
+                ("Arkkitehtuuri", basic.get("architecture"))
+            ]
+        ),
+        (
+            "Prosessori ja muisti",
+            [
+                ("Prosessori", cpu.get("model")),
+                ("Prosessorin valmistaja", cpu.get("manufacturer")),
+                ("Prosessoriytimet", cpu_cores),
+                ("RAM-muisti", memory_text)
+            ]
+        ),
+        (
+            "Emolevy ja BIOS",
+            [
+                ("Emolevy", motherboard_text),
+                ("BIOS", bios_text)
+            ]
+        ),
+        (
+            "Grafiikka ja tallennus",
+            [
+                (
+                    "Näytönohjaimet",
+                    component_list(
+                        hardware.get("graphics_cards", []),
+                        ("model", "name")
+                    )
+                ),
+                (
+                    "Tallennuslaitteet",
+                    component_list(
+                        hardware.get("storage_devices", []),
+                        ("name", "model")
+                    )
+                )
+            ]
+        ),
+        (
+            "Verkkoyhteydet ja akku",
+            [
+                ("Verkkoliitännät", component_list(network)),
+                ("Akku", battery_text)
+            ]
+        )
+    ]
+
     return [
-        ("Tietokone", basic.get("hostname") or test_run.get("hostname")),
-        ("Valmistaja", computer.get("manufacturer")),
-        ("Käyttöjärjestelmä", basic.get("running_os")),
-        ("Käyttöjärjestelmän versio", basic.get("os_version")),
-        ("Arkkitehtuuri", basic.get("architecture")),
-        ("Prosessori", cpu.get("model")),
-        ("Prosessorin valmistaja", cpu.get("manufacturer")),
-        ("Prosessoriytimet", cpu_cores),
-        ("RAM-muisti", memory_text),
-        ("Emolevy", motherboard),
-        ("BIOS", bios),
-        (
-            "Näytönohjaimet",
-            component_list(
-                hardware.get("graphics_cards", []),
-                ("model", "name")
-            )
-        ),
-        (
-            "Tallennuslaitteet",
-            component_list(
-                hardware.get("storage_devices", []),
-                ("name", "model")
-            )
-        ),
-        (
-            "Verkkoliitännät",
-            component_list(
-                hardware.get("network_interfaces", [])
-            )
-        ),
-        ("Akku", battery_text)
+        (title, [
+            (label, value)
+            for label, value in rows
+            if value is not None and value != ""
+        ])
+        for title, rows in sections
     ]
 
 
+def add_hardware_info(story, test_run, styles):
+    """Lisää laitteistotiedot raporttiin."""
+
+    story.append(
+        Paragraph("Laitteistotiedot", styles["section"])
+    )
+
+    sections = build_hardware_sections(test_run)
+
+    hardware = test_run.get("hardware") or {}
+
+    has_hardware = any(
+        rows for title, rows in sections
+    )
+
+    if not hardware or not has_hardware:
+        story.append(
+            Paragraph(
+                "Laitteistotietoja ei ollut saatavilla.",
+                styles["report_body"]
+            )
+        )
+        return
+
+    for title, rows in sections:
+        if not rows:
+            continue
+
+        story.append(
+            Paragraph(title, styles["subsection"])
+        )
+
+        add_info_table(
+            story,
+            rows,
+            styles
+        )
+
+
+def get_test_display_name(result):
+    """Palauttaa testille selkokielisen nimen."""
+
+    test_id = result.get("test_id")
+    details = result.get("details") or {}
+
+    if test_id == "smart":
+        device = details.get("device")
+
+        if device:
+            return f"SMART-tarkistus - {device}"
+
+        return "SMART-levytarkistus"
+
+    names = {
+        "cpu_stress": "CPU-kuormitustesti",
+        "memory_stress": "RAM-muistitesti",
+        "gpu_stress": "GPU-kuormitustesti",
+        "temperature": "Lämpötilojen tarkistus"
+    }
+
+    return names.get(
+        test_id,
+        result.get("test_name", "Tuntematon testi")
+    )
+
+
+def format_detail_value(key, value):
+    """Muuttaa yksittäisen mittausarvon luettavaan muotoon."""
+
+    if value is None:
+        return "Ei tietoa"
+
+    if isinstance(value, bool):
+        return "Kyllä" if value else "Ei"
+
+    if key == "memory_mb" and isinstance(value, (int, float)):
+        return f"{value / 1024:.2f} GiB ({value} MB)"
+
+    if key == "available_memory_mb" and isinstance(value, (int, float)):
+        return f"{value / 1024:.2f} GiB ({value} MB)"
+
+    if key == "temperature":
+        return f"{value} °C"
+
+    return value
+
+
+def build_temperature_rows(sensors):
+    """Muodostaa lämpötila-antureista luettavat rivit."""
+
+    rows = []
+
+    if not isinstance(sensors, dict):
+        return rows
+
+    for sensor_id, sensor in sensors.items():
+        if not isinstance(sensor, dict):
+            continue
+
+        sensor_name = sensor.get("sensor") or sensor_id
+
+        parts = []
+
+        latest = sensor.get("latest_c")
+        average = sensor.get("average_c")
+        minimum = sensor.get("min_c")
+        maximum = sensor.get("max_c")
+        samples = sensor.get("samples")
+
+        if latest is not None:
+            parts.append(f"Viimeisin {latest} °C")
+
+        if average is not None:
+            parts.append(f"Keskiarvo {average} °C")
+
+        if minimum is not None and maximum is not None:
+            parts.append(f"Vaihteluväli {minimum}-{maximum} °C")
+
+        elif maximum is not None:
+            parts.append(f"Huippu {maximum} °C")
+
+        if samples is not None:
+            parts.append(f"{samples} näytettä")
+
+        limit = (
+            sensor.get("critical_limit_c")
+            or sensor.get("max_limit_c")
+        )
+
+        if limit is not None:
+            parts.append(f"Raja-arvo {limit} °C")
+
+        else:
+            parts.append("Raja-arvoa ei ilmoitettu")
+
+        if parts:
+            rows.append((
+                f"Lämpötila - {sensor_name}",
+                ", ".join(parts)
+            ))
+
+    return rows
+
+
+def build_result_detail_rows(details):
+    """Poimii testituloksista vain raporttiin sopivat tiedot."""
+
+    if not isinstance(details, dict):
+        return []
+
+    rows = []
+
+    hidden_keys = {
+        "output",
+        "stdout",
+        "stderr",
+        "raw_output",
+        "available_devices",
+        "device_index",
+        "stop_signal"
+    }
+
+    for key, value in details.items():
+
+        if key.lower() in hidden_keys:
+            continue
+
+        if value is None or value == "":
+            continue
+
+        # GPU-muistitestin tulos käsitellään erikseen.
+        if key == "gpu_memory_test":
+            if isinstance(value, dict):
+                memory_status = value.get("status", "UNKNOWN")
+                memory_message = value.get("message", "")
+
+                text = str(memory_status)
+
+                if memory_message:
+                    text += f" - {memory_message}"
+
+                rows.append((
+                    "GPU-muistitestin tulos",
+                    text
+                ))
+
+            continue
+
+        # Lämpötila-anturit käsitellään erikseen.
+        if key == "temperature_sensors":
+            rows.extend(
+                build_temperature_rows(value)
+            )
+            continue
+
+        # Pitkiä sisäkkäisiä rakenteita ei näytetä sellaisenaan.
+        if isinstance(value, dict):
+            continue
+
+        # Yksinkertaiset listat voidaan näyttää tekstinä.
+        if isinstance(value, (list, tuple)):
+            if not all(
+                isinstance(item, (str, int, float, bool))
+                for item in value
+            ):
+                continue
+
+            if not value:
+                continue
+
+            value = ", ".join(
+                str(item)
+                for item in value
+            )
+
+        label = DETAIL_LABELS.get(
+            key,
+            key.replace("_", " ").capitalize()
+        )
+
+        value = format_detail_value(key, value)
+
+        rows.append((label, value))
+
+    return rows
+
+
 def add_test_results(story, test_run, styles):
+    """Lisää testitulokset ja yksittäiset mittaustiedot."""
+
     results = test_run.get("results", [])
 
     story.append(
@@ -224,130 +747,231 @@ def add_test_results(story, test_run, styles):
 
     if not results:
         story.append(
-            Paragraph("Testituloksia ei löytynyt.", styles["body"])
+            Paragraph(
+                "Testituloksia ei löytynyt.",
+                styles["report_body"]
+            )
         )
         return
 
+    # Testitulosten yhteenvetotaulukko.
     summary_rows = [[
-        Paragraph("<b>Testi</b>", styles["table_cell"]),
-        Paragraph("<b>Tila</b>", styles["table_cell"])
+        Paragraph("Testi", styles["table_header"]),
+        Paragraph("Tila", styles["table_header"]),
+        Paragraph("Yhteenveto", styles["table_header"])
     ]]
 
     for result in results:
         summary_rows.append([
             Paragraph(
-                format_value(result.get("test_name", "Tuntematon testi")),
+                format_value(get_test_display_name(result)),
                 styles["table_cell"]
             ),
             status_paragraph(
                 result.get("status", "UNKNOWN"),
+                styles["table_cell"]
+            ),
+            Paragraph(
+                format_value(result.get("message", "")),
                 styles["table_cell"]
             )
         ])
 
     summary_table = Table(
         summary_rows,
-        colWidths=[140 * mm, 34 * mm],
-        repeatRows=1
+        colWidths=[65 * mm, 23 * mm, 86 * mm],
+        repeatRows=1,
+        hAlign="LEFT"
     )
 
     summary_table.setStyle(TableStyle([
-        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#334155")),
-        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
-        ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#CBD5E1")),
+        ("BACKGROUND", (0, 0), (-1, 0), SECONDARY),
+        ("ROWBACKGROUNDS", (0, 1), (-1, -1),
+         [colors.white, LIGHT_BG]),
+        ("GRID", (0, 0), (-1, -1), 0.4, BORDER),
         ("VALIGN", (0, 0), (-1, -1), "TOP"),
         ("LEFTPADDING", (0, 0), (-1, -1), 6),
         ("RIGHTPADDING", (0, 0), (-1, -1), 6),
-        ("TOPPADDING", (0, 0), (-1, -1), 5),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 5)
+        ("TOPPADDING", (0, 0), (-1, -1), 7),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 7)
     ]))
 
     story.append(summary_table)
     story.append(Spacer(1, 6 * mm))
 
+    # Yksittäisten testien tarkemmat tiedot.
     story.append(
-        Paragraph("Testien tarkemmat tiedot", styles["section"])
+        Paragraph(
+            "Testien mittaustiedot",
+            styles["section"]
+        )
     )
 
     for index, result in enumerate(results, start=1):
-        name = result.get("test_name", "Tuntematon testi")
-        status = result.get("status", "UNKNOWN")
-        message = result.get("message", "")
+        details = result.get("details") or {}
+
+        title = get_test_display_name(result)
 
         story.append(
             Paragraph(
-                f"{index}. {format_value(name)}",
+                f"{index}. {format_value(title)}",
                 styles["subsection"]
             )
         )
 
         story.append(
-            Paragraph(
-                f"Tila: {format_value(status)}",
-                styles["body"]
+            status_paragraph(
+                result.get("status", "UNKNOWN"),
+                styles["report_body"]
             )
         )
+
+        message = result.get("message")
 
         if message:
             story.append(
                 Paragraph(
                     format_value(message),
-                    styles["body"]
+                    styles["report_body"]
                 )
             )
 
-        details = result.get("details") or {}
+        detail_rows = build_result_detail_rows(details)
 
-        if isinstance(details, dict):
-            detail_rows = [
-                (key, value)
-                for key, value in details.items()
-                if value is not None
-                and key.lower() not in ("stdout", "stderr", "raw_output")
-            ]
-
-            if detail_rows:
-                add_info_table(story, detail_rows, styles)
-
-        elif details:
+        if detail_rows:
             story.append(
                 Paragraph(
-                    format_value(details),
-                    styles["body"]
+                    "Keskeiset mittaustiedot",
+                    styles["small_note"]
                 )
+            )
+
+            add_info_table(
+                story,
+                detail_rows,
+                styles
             )
 
         story.append(Spacer(1, 3 * mm))
 
 
-def add_diagnosis(story, diagnosis, styles):
+def add_bullet_list(story, title, items, styles):
+    """Lisää diagnoosin luettelon."""
+
+    if not isinstance(items, list) or not items:
+        return
+
     story.append(
-        Paragraph("Diagnoosi", styles["section"])
+        Paragraph(
+            f"<b>{escape(title)}</b>",
+            styles["report_body"]
+        )
+    )
+
+    for item in items:
+        story.append(
+            Paragraph(
+                f"&bull; {format_value(item)}",
+                styles["report_body"]
+            )
+        )
+
+    story.append(Spacer(1, 2 * mm))
+
+
+def build_evidence_rows(evidence):
+    """Poimii diagnoosin todisteista yksinkertaiset tiedot."""
+
+    if not isinstance(evidence, dict):
+        return []
+
+    rows = []
+
+    for key, value in evidence.items():
+
+        if value is None:
+            continue
+
+        if isinstance(value, (dict, list, tuple)):
+            continue
+
+        label = DETAIL_LABELS.get(
+            key,
+            key.replace("_", " ").capitalize()
+        )
+
+        rows.append((label, value))
+
+    return rows
+
+
+def add_diagnosis(story, diagnosis, styles):
+    """Lisää diagnoosit ja suositellut toimenpiteet."""
+
+    story.append(
+        Paragraph(
+            "Diagnoosi ja havainnot",
+            styles["section"]
+        )
     )
 
     if not isinstance(diagnosis, dict):
         story.append(
             Paragraph(
                 "Diagnoositietoja ei ole saatavilla.",
-                styles["body"]
+                styles["report_body"]
             )
         )
         return
 
     status = diagnosis.get("status", "UNKNOWN")
-    summary = diagnosis.get("summary", "Yhteenvetoa ei saatavilla.")
 
-    story.append(
-        Paragraph(
-            f"Diagnoosin tila: {format_value(status)}",
-            styles["body"]
-        )
+    summary = diagnosis.get(
+        "summary",
+        "Yhteenvetoa ei saatavilla."
     )
+
+    display_status = (
+        "Ei havaintoja"
+        if status == "NO_FINDINGS"
+        else status
+    )
+
+    color = get_status_color(status)
+
+    diagnosis_table = Table(
+        [[
+            Paragraph(
+                "<b>Diagnoosin tila</b>",
+                styles["table_cell"]
+            ),
+            Paragraph(
+                f'<font color="{color}">'
+                f'<b>{escape(str(display_status))}</b>'
+                f'</font>',
+                styles["table_cell"]
+            )
+        ]],
+        colWidths=[49 * mm, 125 * mm]
+    )
+
+    diagnosis_table.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, -1), LIGHT_BG),
+        ("BOX", (0, 0), (-1, -1), 0.5, BORDER),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("LEFTPADDING", (0, 0), (-1, -1), 8),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 8),
+        ("TOPPADDING", (0, 0), (-1, -1), 8),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 8)
+    ]))
+
+    story.append(diagnosis_table)
+    story.append(Spacer(1, 3 * mm))
 
     story.append(
         Paragraph(
             format_value(summary),
-            styles["body"]
+            styles["report_body"]
         )
     )
 
@@ -357,32 +981,33 @@ def add_diagnosis(story, diagnosis, styles):
         story.append(
             Paragraph(
                 "Diagnoosissa ei havaittu kirjattuja löydöksiä.",
-                styles["body"]
+                styles["report_body"]
             )
         )
         return
 
     story.append(
-        Paragraph("Havaitut löydökset", styles["subsection"])
+        Paragraph(
+            "Havaitut löydökset",
+            styles["subsection"]
+        )
     )
 
     for index, finding in enumerate(findings, start=1):
+
         if not isinstance(finding, dict):
-            story.append(
-                Paragraph(
-                    f"{index}. {format_value(finding)}",
-                    styles["body"]
-                )
-            )
             continue
 
         title = (
-            finding.get("component")
-            or finding.get("test_name")
-            or finding.get("title")
+            finding.get("title")
+            or finding.get("component")
             or finding.get("name")
             or f"Löydös {index}"
         )
+
+        severity = finding.get("severity", "UNKNOWN")
+
+        observation = finding.get("observation", "")
 
         story.append(
             Paragraph(
@@ -391,30 +1016,247 @@ def add_diagnosis(story, diagnosis, styles):
             )
         )
 
-        finding_rows = [
-            (key.replace("_", " ").capitalize(), value)
-            for key, value in finding.items()
-            if value is not None
-        ]
+        severity_color = get_status_color(severity)
 
-        add_info_table(story, finding_rows, styles)
+        story.append(
+            Paragraph(
+                f'<b>Vakavuus:</b> '
+                f'<font color="{severity_color}">'
+                f'<b>{format_value(severity)}</b></font>',
+                styles["report_body"]
+            )
+        )
+
+        if observation:
+            story.append(
+                Paragraph(
+                    f"<b>Havainto:</b> {format_value(observation)}",
+                    styles["report_body"]
+                )
+            )
+
+        # Mahdolliset syyt.
+        add_bullet_list(
+            story,
+            "Mahdolliset syyt",
+            finding.get("possible_causes"),
+            styles
+        )
+
+        # Suositellut jatkotoimenpiteet.
+        add_bullet_list(
+            story,
+            "Suositellut toimenpiteet",
+            finding.get("recommendations"),
+            styles
+        )
+
+        # Keskeiset todisteet.
+        evidence_rows = build_evidence_rows(
+            finding.get("evidence")
+        )
+
+        if evidence_rows:
+            story.append(
+                Paragraph(
+                    "<b>Keskeiset mittaustiedot</b>",
+                    styles["report_body"]
+                )
+            )
+
+            add_info_table(
+                story,
+                evidence_rows,
+                styles
+            )
+
+        story.append(Spacer(1, 4 * mm))
 
 
-def draw_footer(canvas, document):
+def add_summary_cards(story, results, styles):
+    """Lisää testien määrät ja tilojen lukumäärät."""
+
+    counts = {
+        "PASS": 0,
+        "WARNING": 0,
+        "FAIL": 0,
+        "UNKNOWN": 0
+    }
+
+    for result in results:
+        status = str(
+            result.get("status", "UNKNOWN")
+        ).upper()
+
+        if status in counts:
+            counts[status] += 1
+        else:
+            counts["UNKNOWN"] += 1
+
+    cards = []
+
+    for status in ("PASS", "WARNING", "FAIL", "UNKNOWN"):
+        color = get_status_color(status)
+
+        cards.append([
+            Paragraph(
+                f'<font color="{color}">'
+                f'<b>{counts[status]}</b></font>',
+                styles["report_title"]
+            ),
+            Paragraph(
+                escape(status),
+                styles["small_note"]
+            )
+        ])
+
+    summary_table = Table(
+        [cards],
+        colWidths=[43.5 * mm] * 4
+    )
+
+    summary_table.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, -1), LIGHT_BG),
+        ("BOX", (0, 0), (-1, -1), 0.5, BORDER),
+        ("INNERGRID", (0, 0), (-1, -1), 0.5, BORDER),
+        ("ALIGN", (0, 0), (-1, -1), "CENTER"),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("LEFTPADDING", (0, 0), (-1, -1), 5),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 5),
+        ("TOPPADDING", (0, 0), (-1, -1), 7),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 7)
+    ]))
+
+    story.append(summary_table)
+    story.append(Spacer(1, 5 * mm))
+
+
+def add_report_header(story, test_run, styles):
+    """Lisää raportin otsikon ja testiajon perustiedot."""
+
+    story.append(
+        Paragraph(
+            "PC Diagnostics",
+            styles["report_title"]
+        )
+    )
+
+    story.append(
+        Paragraph(
+            "TIETOKONEEN TESTIRAPORTTI",
+            styles["report_subtitle"]
+        )
+    )
+
+    overall_status = get_overall_status(test_run)
+
+    status_color = get_status_color(overall_status)
+
+    status_table = Table(
+        [[
+            Paragraph(
+                "<b>TESTAUKSEN LOPPUTULOS</b>",
+                styles["table_cell"]
+            ),
+            Paragraph(
+                f'<font color="{status_color}">'
+                f'<b>{escape(overall_status)}</b></font>',
+                styles["table_cell"]
+            )
+        ]],
+        colWidths=[115 * mm, 59 * mm]
+    )
+
+    status_table.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, -1), LIGHT_BG),
+        ("BOX", (0, 0), (-1, -1), 0.8, BORDER),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("LEFTPADDING", (0, 0), (-1, -1), 9),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 9),
+        ("TOPPADDING", (0, 0), (-1, -1), 9),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 9)
+    ]))
+
+    story.append(status_table)
+    story.append(Spacer(1, 5 * mm))
+
+    metadata_rows = [
+        ("Tietokone", test_run.get("hostname") or
+         (test_run.get("hardware") or {}).get("basic", {}).get("hostname")),
+        ("Testauksen aloitus", format_timestamp(test_run.get("timestamp"))),
+        ("Testauksen päättyminen", format_timestamp(test_run.get("finished_at"))),
+        ("Testiajon tunniste", test_run.get("run_id"))
+    ]
+
+    metadata_rows = [
+        (label, value)
+        for label, value in metadata_rows
+        if value is not None and value != ""
+    ]
+
+    add_info_table(
+        story,
+        metadata_rows,
+        styles
+    )
+
+
+def draw_page_decorations(canvas, document):
+    """Lisää sivuille ylä- ja alatunnisteet."""
+
     canvas.saveState()
 
-    canvas.setFont("Helvetica", 8)
-    canvas.setFillColor(colors.HexColor("#64748B"))
+    page_width, page_height = A4
+
+    # Ylätunniste.
+    canvas.setFont("Helvetica-Bold", 8)
+    canvas.setFillColor(PRIMARY)
 
     canvas.drawString(
         18 * mm,
-        12 * mm,
+        page_height - 11 * mm,
+        "PC DIAGNOSTICS"
+    )
+
+    canvas.setFont("Helvetica", 8)
+    canvas.setFillColor(MUTED)
+
+    canvas.drawRightString(
+        page_width - 18 * mm,
+        page_height - 11 * mm,
+        "Tietokoneen testiraportti"
+    )
+
+    canvas.setStrokeColor(BORDER)
+    canvas.setLineWidth(0.5)
+
+    canvas.line(
+        18 * mm,
+        page_height - 14 * mm,
+        page_width - 18 * mm,
+        page_height - 14 * mm
+    )
+
+    # Alatunniste.
+    canvas.line(
+        18 * mm,
+        16 * mm,
+        page_width - 18 * mm,
+        16 * mm
+    )
+
+    canvas.setFont("Helvetica", 8)
+    canvas.setFillColor(MUTED)
+
+    canvas.drawString(
+        18 * mm,
+        10 * mm,
         "PC Diagnostics - testiraportti"
     )
 
     canvas.drawRightString(
-        A4[0] - 18 * mm,
-        12 * mm,
+        page_width - 18 * mm,
+        10 * mm,
         f"Sivu {document.page}"
     )
 
@@ -422,130 +1264,86 @@ def draw_footer(canvas, document):
 
 
 def create_pdf_report(test_run, diagnosis=None):
+    """Muodostaa PDF-raportin testituloksista."""
+
+    if not isinstance(test_run, dict):
+        raise ValueError("Testiajon tiedot ovat virheelliset")
+
     output = BytesIO()
 
-    styles = getSampleStyleSheet()
-
-    styles.add(ParagraphStyle(
-      name="ReportTitle",
-      parent=styles["Title"],
-      fontName="Helvetica-Bold",
-      fontSize=20,
-      leading=25,
-      alignment=TA_CENTER,
-      textColor=colors.HexColor("#1E293B"),
-      spaceAfter=8 * mm
-    ))
-
-    styles.add(ParagraphStyle(
-      name="section",
-      parent=styles["Heading2"],
-      fontName="Helvetica-Bold",
-      fontSize=14,
-      leading=18,
-      textColor=colors.HexColor("#1E3A5F"),
-      spaceBefore=5 * mm,
-      spaceAfter=3 * mm
-    ))
-
-    styles.add(ParagraphStyle(
-      name="subsection",
-      parent=styles["Heading3"],
-      fontName="Helvetica-Bold",
-      fontSize=10,
-      leading=14,
-      textColor=colors.HexColor("#334155"),
-      spaceBefore=3 * mm,
-      spaceAfter=2 * mm
-    ))
-
-    styles.add(ParagraphStyle(
-      name="body",
-      parent=styles["BodyText"],
-      fontName="Helvetica",
-      fontSize=9,
-      leading=13,
-      spaceAfter=2 * mm
-    ))
-
-    styles.add(ParagraphStyle(
-      name="table_cell",
-      parent=styles["BodyText"],
-      fontName="Helvetica",
-      fontSize=8,
-      leading=11
-    ))
+    styles = create_styles()
 
     document = SimpleDocTemplate(
         output,
         pagesize=A4,
         rightMargin=18 * mm,
         leftMargin=18 * mm,
-        topMargin=18 * mm,
-        bottomMargin=20 * mm,
-        title="PC Diagnostics - testiraportti"
+        topMargin=22 * mm,
+        bottomMargin=22 * mm,
+        title="PC Diagnostics - testiraportti",
+        author="PC Diagnostics",
+        subject="Tietokoneen laitteiston testitulokset"
     )
 
     story = []
 
-    story.append(
-        Paragraph(
-            "PC Diagnostics - testiraportti",
-            styles["ReportTitle"]
-        )
-    )
+    results = test_run.get("results", [])
 
-    story.append(
-        Paragraph(
-            f"Testiajon tunniste: {format_value(test_run.get('run_id'))}",
-            styles["body"]
-        )
-    )
+    if not isinstance(results, list):
+        results = []
 
-    story.append(
-        Paragraph(
-            f"Aloitettu: {format_timestamp(test_run.get('timestamp'))}",
-            styles["body"]
-        )
-    )
-
-    story.append(
-        Paragraph(
-            f"Päättynyt: {format_timestamp(test_run.get('finished_at'))}",
-            styles["body"]
-        )
-    )
-
-    overall_status = test_run.get("status", "UNKNOWN")
-
-    story.append(
-        Paragraph(
-            f"Testiajon lopputulos: {format_value(overall_status)}",
-            styles["body"]
-        )
-    )
-
-    story.append(Spacer(1, 4 * mm))
-
-    story.append(
-        Paragraph("Laitteistotiedot", styles["section"])
-    )
-
-    add_info_table(
+    # Raportin perustiedot.
+    add_report_header(
         story,
-        build_hardware_rows(test_run),
+        test_run,
         styles
     )
 
-    add_test_results(story, test_run, styles)
+    # Testitulosten yhteenveto.
+    story.append(
+        Paragraph(
+            "Testien yhteenveto",
+            styles["section"]
+        )
+    )
 
-    add_diagnosis(story, diagnosis, styles)
+    add_summary_cards(
+        story,
+        results,
+        styles
+    )
 
+    # Laitteiston tiedot.
+    add_hardware_info(
+        story,
+        test_run,
+        styles
+    )
+
+    # Testitulokset ja mittaustiedot.
+    add_test_results(
+        story,
+        test_run,
+        styles
+    )
+
+    # Diagnoosit.
+    if diagnosis is None:
+        diagnosis = test_run.get("diagnosis")
+
+    add_diagnosis(
+        story,
+        diagnosis,
+        styles
+    )
+
+    # PDF-tiedoston muodostaminen.
     document.build(
         story,
-        onFirstPage=draw_footer,
-        onLaterPages=draw_footer
+        onFirstPage=draw_page_decorations,
+        onLaterPages=draw_page_decorations
     )
 
     output.seek(0)
+
     return output
