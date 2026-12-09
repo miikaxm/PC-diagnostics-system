@@ -345,7 +345,7 @@ async function loadHistory() {
   historyLoadMoreButton.hidden = true;
 
   try {
-    const response = await fetch("/api/history");
+    const response = await fetch("/api/history", { cache: "no-store" });
     const data = await response.json();
 
     if (!response.ok) {
@@ -958,7 +958,7 @@ async function loadHardwareInfo() {
   const hardwareInfo = document.getElementById("hardware-info");
 
   try {
-    const response = await fetch("/api/hardware");
+    const response = await fetch("/api/hardware", { cache: "no-store" });
     const data = await response.json();
 
     if (!response.ok) {
