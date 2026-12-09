@@ -107,7 +107,7 @@ def run_smart_test(device_path=None):
 
     ata_values = {}
 
-    for attribute in ata_table.get("table") or []:
+    for attribute in ata_table:
       if not isinstance(attribute, dict):
         continue
 
