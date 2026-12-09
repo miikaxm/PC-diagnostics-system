@@ -60,6 +60,20 @@
         <small>Valitse RAM-testin kierrokset 1-4 kierrosta.</small>
       </div>
 
+      <!-- RAM-testin testattavan muistimäärän valinta -->
+      <div id="memory-size-options" class="duration-item" hidden>
+        <label for="memory-size">
+          Testattavan RAM-muistin määrä (GiB)
+        </label>
+      
+        <input type="number" id="memory-size" min="0.5" max="512" step="0.5" placeholder="Automaattinen">
+      
+        <small>
+          Tyhjä kenttä valitsee automaattisesti turvallisen muistimäärän.
+          Valittua määrää rajoitetaan käytettävissä olevan muistin perusteella.
+        </small>
+      </div>
+
       <!-- Cpu testin pituuden kesto -->
       <div id="cpu-duration-options" class="duration-item" hidden>
         <label for="cpu-duration">CPU-testin kesto (minuuttia)</label>
@@ -140,7 +154,7 @@
         </p>
 
         <div id="test-progress"></div>
-        <p id="saved-file"></p>
+        <div id="saved-file"></div>
       </section>
 
       <!-- Testien tulokset -->

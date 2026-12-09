@@ -1,7 +1,7 @@
 import threading
 from datetime import datetime
 from uuid import uuid4
-from flask import Flask, jsonify, render_template, request
+from flask import Flask, jsonify, render_template, request, send_file
 
 # Funktio importit test_manager tiedostosta
 from engine.test_manager import (
@@ -26,6 +26,7 @@ from engine.database import (
 
 from engine.inventory import collect_hardware_info
 from engine.diagnosis import analyze_test_run
+from engine.pdf_report import create_pdf_report
 
 from engine.database import (
   save_diagnosis,
@@ -113,7 +114,7 @@ def build_test_jobs(selected_tests, smart_device):
 
   return jobs
 
-def execute_tests(test_jobs, run_id, timestamp, memory_loops, cpu_duration_minutes, gpu_duration_minutes):
+def execute_tests(test_jobs, run_id, timestamp, memory_loops, cpu_duration_minutes, gpu_duration_minutes, memory_mb=None):
   # Lista testien tuloksille
   results = []
 
@@ -138,7 +139,8 @@ def execute_tests(test_jobs, run_id, timestamp, memory_loops, cpu_duration_minut
         progress_callback=update_progress if test_name == "memory_stress" else None,
         memory_loops=memory_loops if test_name == "memory_stress" else None,
         cpu_duration_minutes=cpu_duration_minutes,
-        gpu_duration_minutes=gpu_duration_minutes
+        gpu_duration_minutes=gpu_duration_minutes,
+        memory_mb=memory_mb if test_name == "memory_stress" else None
       )
 
       # Tallennetaan SMART-tulokseen tieto testatusta levystä
@@ -301,7 +303,7 @@ def start_tests():
       "error": "Tuntematon testi valinassa"
     }), 400
 
-    # RAM-testin kierrosmäärä
+  # RAM-testin kierrosmäärä
   memory_loops = 4
 
   if "memory_stress" in selected:
@@ -312,7 +314,29 @@ def start_tests():
         "error": "RAM-testin kierrosmäärän pitää olla kokonaisluku väliltä 1–4"
       }), 400
 
-    # CPU-testin kesto
+  # RAM-testin muistimäärä GiB-yksikössä
+  memory_mb = None
+
+  if "memory_stress" in selected:
+    memory_gib = data.get("memory_gib")
+
+    if memory_gib is not None:
+      valid_memory = (
+        type(memory_gib) in (int, float)
+        and 0.5 <= memory_gib <= 512
+        and (memory_gib * 2) % 1 == 0
+      )
+
+      if not valid_memory:
+        return jsonify({
+          "error": (
+            "RAM-testin muistimäärän pitää olla "
+            "0,5–512 GiB puolen GiB:n välein"
+          )
+        }), 400
+
+      memory_mb = int(memory_gib * 1024)
+  # CPU-testin kesto
   cpu_duration_minutes = 5
 
   if "cpu_stress" in selected:
@@ -382,7 +406,7 @@ def start_tests():
     # suoritetaan testi erillisessä säikeessä
     worker = threading.Thread(
       target=execute_tests,
-      args=(test_jobs, run_id, timestamp, memory_loops, cpu_duration_minutes, gpu_duration_minutes),
+      args=(test_jobs, run_id, timestamp, memory_loops, cpu_duration_minutes, gpu_duration_minutes, memory_mb),
       daemon=True
     )
 
@@ -483,6 +507,39 @@ def get_history_details(run_id):
   except Exception as error:
     return jsonify({
       "error": f"Testikerran tietoja ei saatu haettua: {error}"
+    }), 503
+
+@app.route("/api/history/<run_id>/report")
+def download_history_report(run_id):
+  try:
+    test_run = get_test_run(run_id)
+
+    if test_run is None:
+      return jsonify({
+        "error": "Testikertaa ei löytynyt"
+      }), 404
+
+    diagnosis = (
+      get_diagnosis(run_id)
+      or analyze_test_run(test_run)
+    )
+
+    pdf_file = create_pdf_report(
+      test_run,
+      diagnosis
+    )
+
+    return send_file(
+      pdf_file,
+      mimetype="application/pdf",
+      as_attachment=True,
+      download_name="pc-diagnostics-report.pdf",
+      max_age=0
+    )
+
+  except Exception as error:
+    return jsonify({
+      "error": f"PDF-raportin muodostaminen epäonnistui: {error}"
     }), 503
 
 @app.route("/api/history/<run_id>", methods=["DELETE"])

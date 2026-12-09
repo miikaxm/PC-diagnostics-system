@@ -23,6 +23,8 @@ const smartDevice = document.getElementById("smart-device");
 const smartDeviceMessage = document.getElementById("smart-device-message");
 const memoryLoops = document.getElementById("memory-loops");
 const memoryLoopsOptions = document.getElementById("memory-loops-options");
+const memorySize = document.getElementById("memory-size");
+const memorySizeOptions = document.getElementById("memory-size-options");
 
 const cpuDurationOptions = document.getElementById("cpu-duration-options");
 const cpuDuration = document.getElementById("cpu-duration");
@@ -55,8 +57,20 @@ function updateMemoryLoopsVisibility() {
   memoryLoopsOptions.hidden = !memoryTestSelected;
 }
 
+function updateMemorySizeVisibility() {
+  const memoryTestSelected = getCheckBoxes().some(
+    box => box.value === "memory_stress" && box.checked
+  );
+
+  memorySizeOptions.hidden = !memoryTestSelected;
+}
+
 getCheckBoxes().forEach(box => {
   box.addEventListener("change", updateMemoryLoopsVisibility);
+});
+
+getCheckBoxes().forEach(box => {
+  box.addEventListener("change", updateMemorySizeVisibility);
 });
 
 function updateCpuDurationVisibility() {
@@ -103,6 +117,7 @@ function selectAll() {
   updateMemoryLoopsVisibility();
   updateCpuDurationVisibility();
   updateGpuDurationVisibility();
+  updateMemorySizeVisibility();
   smartDevice.value = "__all__"
 }
 
@@ -116,6 +131,7 @@ function clearAll() {
   updateMemoryLoopsVisibility();
   updateCpuDurationVisibility();
   updateGpuDurationVisibility();
+  updateMemorySizeVisibility();
   smartDevice.value = ""
 }
 
@@ -133,6 +149,7 @@ function setRunning(running) {
   clearAllButton.disabled = running;
   cpuDuration.disabled = running;
   gpuDuration.disabled = running;
+  memorySize.disabled = running;
 
   getCheckBoxes().forEach(box => {
     box.disabled = running;
@@ -234,6 +251,16 @@ function renderHistoryList() {
     button.type = "button";
     button.textContent = "Näytä tulokset";
 
+    // Luodaan PDF-raportin latauspainike
+    const reportButton = document.createElement("button");
+    reportButton.type = "button";
+    reportButton.textContent = "Lataa PDF";
+
+    reportButton.addEventListener("click", () => {
+      window.location.href =
+        `/api/history/${encodeURIComponent(run.run_id)}/report`;
+    });
+
     // Luodaan testikerran poistopainike
     const deleteButton = document.createElement("button");
     deleteButton.type = "button";
@@ -323,6 +350,7 @@ function renderHistoryList() {
 
     actions.appendChild(status);
     actions.appendChild(button);
+    actions.appendChild(reportButton);
     actions.appendChild(deleteButton);
 
     item.appendChild(info);
@@ -656,6 +684,29 @@ async function startTests() {
     return;
   }
 
+  // Tarkistetaan RAM-testin muistimäärä
+  let memoryGibValue = null;
+
+  if (
+    selected.includes("memory_stress")
+    && memorySize.value.trim() !== ""
+  ) {
+    memoryGibValue = Number(memorySize.value);
+
+    if (
+      !Number.isFinite(memoryGibValue)
+      || memoryGibValue < 0.5
+      || memoryGibValue > 512
+      || !Number.isInteger(memoryGibValue * 2)
+    ) {
+      message.textContent =
+        "RAM-testin muistimäärän pitää olla 0,5–512 GiB "
+        + "puolen GiB:n välein.";
+
+      return;
+    }
+  }
+
     // Tarkistetaan CPU-testin kesto
   const cpuDurationValue = Number(cpuDuration.value);
 
@@ -699,7 +750,8 @@ async function startTests() {
 
   statusText.textContent = "Testejä valmistellaan...";
   currentTestText.textContent = "Valmistellaan testejä...";
-  savedFileText.textContent = "";
+  savedFileText.replaceChildren();
+  delete savedFileText.dataset.runId;
 
   try {
     const response = await fetch("/api/start", {
@@ -715,6 +767,7 @@ async function startTests() {
         memory_loops: selected.includes("memory_stress")
           ? memoryLoopsValue
           : 4,
+        memory_gib: memoryGibValue,
         cpu_duration_minutes: selected.includes("cpu_stress")
           ? cpuDurationValue
           : 5,
@@ -918,10 +971,35 @@ async function updateStatus() {
       currentTestText.textContent = "";
     }
 
-    // Näytetään tulostiedoston sijainti
-    savedFileText.textContent = data.saved_file
-      ? "Tulokset tallennettu: " + data.saved_file
-      : "";
+    // Näytetään valmiin testiajon PDF-raportin latauspainike
+    if (data.status === "finished" && data.run_id) {
+      if (savedFileText.dataset.runId !== data.run_id) {
+        savedFileText.replaceChildren();
+        savedFileText.dataset.runId = data.run_id;
+
+        if (data.database_saved) {
+          const reportButton = document.createElement("button");
+          reportButton.type = "button";
+          reportButton.textContent = "Lataa PDF-raportti";
+
+          reportButton.addEventListener("click", () => {
+            window.location.href =
+              `/api/history/${encodeURIComponent(data.run_id)}/report`;
+          });
+
+          savedFileText.appendChild(reportButton);
+
+        } else {
+          savedFileText.textContent =
+            "PDF-raporttia ei voida muodostaa, koska testikertaa "
+            + "ei tallennettu tietokantaan.";
+        }
+      }
+
+    } else if (data.saved_file) {
+      savedFileText.textContent =
+        "Tulokset tallennettu: " + data.saved_file;
+    }
 
     // Estetään painikkeiden käyttö testiajon aikana
     setRunning(data.status === "running");
