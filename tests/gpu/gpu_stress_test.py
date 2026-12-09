@@ -593,6 +593,10 @@ def read_gpu_temperatures():
           f"temp{sensor_number}_crit"
         )
 
+        emergency_limit = read_limit(
+          f"temp{sensor_number}_emergency"
+        )
+
         sensor_id = (
           f"{card_path.name}/"
           f"{hwmon_path.name}/"
@@ -607,7 +611,8 @@ def read_gpu_temperatures():
           "source": "hwmon",
           "temperature_c": round(temperature, 2),
           "max_limit_c": max_limit,
-          "critical_limit_c": critical_limit
+          "critical_limit_c": critical_limit,
+          "emergency_limit_c": emergency_limit
         }
 
   # NVIDIA-varmistus nvidia-smi-ohjelmalla
@@ -762,7 +767,8 @@ def summarize_gpu_temperature_samples(samples):
           "sum_c": value,
           "samples": 1,
           "max_limit_c": reading.get("max_limit_c"),
-          "critical_limit_c": reading.get("critical_limit_c")
+          "critical_limit_c": reading.get("critical_limit_c"),
+          "emergency_limit_c": reading.get("emergency_limit_c")
         }
 
       else:
@@ -787,6 +793,58 @@ def summarize_gpu_temperature_samples(samples):
     del item["sum_c"]
 
   return summaries
+
+def combine_gpu_test_results(result):
+  details = result.get("details")
+
+  if not isinstance(details, dict):
+    return result
+
+  memory_result = details.get("gpu_memory_test")
+
+  if not isinstance(memory_result, dict):
+    return result
+
+  # Säilytetään 3D-rasitustestin alkuperäinen tulos
+  gpu_status = result.get("status", "UNKNOWN")
+  gpu_message = result.get("message", "")
+
+  details["gpu_stress_status"] = gpu_status
+  details["gpu_stress_message"] = gpu_message
+
+  # Haetaan GPU-muistitestin tulos
+  memory_status = memory_result.get("status", "UNKNOWN")
+  memory_message = memory_result.get("message", "")
+
+  # Tuntemattomat tilat käsitellään UNKNOWN-tilana
+  valid_statuses = {
+    "PASS": 0,
+    "UNKNOWN": 1,
+    "WARNING": 2,
+    "FAIL": 3
+  }
+
+  if gpu_status not in valid_statuses:
+    gpu_status = "UNKNOWN"
+
+  if memory_status not in valid_statuses:
+    memory_status = "UNKNOWN"
+
+  # Yhdistetään molempien testien lopputulokset
+  result["status"] = max(
+    (gpu_status, memory_status),
+    key=lambda status: valid_statuses[status]
+  )
+
+  # Säilytetään molempien testien ilmoitukset
+  result["message"] = (
+    f"3D-rasitustesti ({gpu_status}): "
+    f"{gpu_message or 'Ei lisätietoa'}; "
+    f"GPU-muistitesti ({memory_status}): "
+    f"{memory_message or 'Ei lisätietoa'}"
+  )
+
+  return result
 
 def run_gpu_stress_test(duration_seconds=300):
   # Tulokset
@@ -842,7 +900,7 @@ def run_gpu_stress_test(duration_seconds=300):
     result["details"]["gpu_memory_test"] = (
       run_gpu_memory_test()
     )
-    return result
+    return combine_gpu_test_results(result)
 
   # Varmistetaan yhteys graafiseen näyttöpalvelimeen
   if session_type == "wayland":
@@ -853,7 +911,7 @@ def run_gpu_stress_test(duration_seconds=300):
       result["details"]["gpu_memory_test"] = (
             run_gpu_memory_test()
       )
-      return result
+      return combine_gpu_test_results(result)
   elif not os.environ.get("DISPLAY"):
     result["message"] = (
       "X11-näyttöyhteyttä ei ole saatavilla"
@@ -861,7 +919,7 @@ def run_gpu_stress_test(duration_seconds=300):
     result["details"]["gpu_memory_test"] = (
           run_gpu_memory_test()
     )
-    return result
+    return combine_gpu_test_results(result)
 
   # Suoritetaan glmark2 testisarjaa jatkuvasti rajatun ajan
   window_size = "800x600"
@@ -1161,4 +1219,4 @@ def run_gpu_stress_test(duration_seconds=300):
         "temperature_monitoring_errors": temperature_errors
       })
   
-  return result
+  return combine_gpu_test_results(result)

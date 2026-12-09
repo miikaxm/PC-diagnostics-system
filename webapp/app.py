@@ -186,18 +186,31 @@ def execute_tests(test_jobs, run_id, timestamp, memory_loops, cpu_duration_minut
       }
 
     combined_run["diagnosis"] = diagnosis
+  
+    # Tallennetaan tulokset JSON-tiedostoon
+    filename = None
 
-    # Tallennetaan tulokset yhteen JSON-tiedostoon
-    filename = save_test_results(combined_run)
+    try:
+      filename = save_test_results(combined_run)
 
-    database_error = None
+    except Exception as error:
+      print(
+        f"JSON-tulosten tallentaminen epäonnistui: {error}"
+      )
 
+    # Haetaan testattavan tietokoneen laitteistotiedot
     try:
       hardware_info = collect_hardware_info()
 
     except Exception as error:
       hardware_info = {}
-      print(f"Laitteistotietojen haku epäonnistui: {error}")
+      print(
+        f"Laitteistotietojen haku epäonnistui: {error}"
+      )
+
+    # Tallennetaan testikerta tietokantaan
+    database_saved = False
+    database_error = None
 
     try:
       save_test_run(
@@ -205,24 +218,39 @@ def execute_tests(test_jobs, run_id, timestamp, memory_loops, cpu_duration_minut
         hardware_info=hardware_info
       )
 
-      save_diagnosis(
-        run_id,
-        diagnosis
-      )
+      database_saved = True
 
     except Exception as error:
       database_error = str(error)
       print(
-        f"Tietokantaan tallentaminen epäonnistui: {error}"
+        f"Testitulosten tallentaminen tietokantaan epäonnistui: {error}"
       )
+
+    # Tallennetaan diagnoosi erillisenä toimintona
+    if database_saved:
+      try:
+        save_diagnosis(
+          run_id,
+          diagnosis
+        )
+
+      except Exception as error:
+        database_error = (
+          "Testitulokset tallentuivat, mutta diagnoosin "
+          f"tallentaminen epäonnistui: {error}"
+        )
+
+        print(database_error)
 
     # Merkitään koko testiajo valmistuneeksi
     with state_lock:
       test_state["status"] = "finished"
       test_state["current_test"] = None
       test_state["current_progress"] = None
-      test_state["saved_file"] = str(filename)
-      test_state["database_saved"] = database_error is None
+      test_state["saved_file"] = (
+        str(filename) if filename is not None else None
+      )
+      test_state["database_saved"] = database_saved
       test_state["database_error"] = database_error
 
   except Exception as error:
@@ -245,27 +273,7 @@ def index():
     for test_id in TESTS
   ]
 
-  # Nollataan edellisen testiajon tila, jos testejä ei parhaillaan suoriteta
-  with state_lock:
-    if test_state["status"] != "running":
-      test_state.update({
-        "status": "idle",
-        "selected_tests": [],
-        "current_test": None,
-        "current_progress": None,
-        "completed": 0,
-        "total": 0,
-        "results": [],
-        "run_id": None,
-        "saved_file": None,
-        "database_saved": False,
-        "database_error": None,
-        "error": None
-      })
-
   return render_template("index.html", tests=tests)
-
-
 
 @app.route("/api/start", methods=["POST"])
 def start_tests():

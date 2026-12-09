@@ -320,6 +320,17 @@ def analyze_cpu_stress(status, message, details):
 def analyze_gpu_stress(status, message, details):
     findings = []
 
+    # Haetaan 3D-rasitustestin alkuperäinen tulos
+    gpu_stress_status = details.get(
+        "gpu_stress_status",
+        status
+    )
+
+    gpu_stress_message = details.get(
+        "gpu_stress_message",
+        message
+    )
+
     renderer = details.get("renderer")
     opengl_version = details.get("opengl_version")
     score = details.get("score")
@@ -345,7 +356,8 @@ def analyze_gpu_stress(status, message, details):
         "softpipe",
         "software rasterizer",
         "swrast",
-        "swiftshader"
+        "swiftshader",
+        "software"
     )
 
     is_software_renderer = (
@@ -366,12 +378,12 @@ def analyze_gpu_stress(status, message, details):
     }
 
     # Varsinaisen GPU-testin tuloksen analysointi
-    if status == "FAIL":
+    if gpu_stress_status == "FAIL":
         findings.append({
             "component": "GPU",
             "severity": "FAIL",
             "title": "GPU-testi epäonnistui",
-            "observation": message,
+            "observation": gpu_stress_message,
             "possible_causes": [
                 "Näytönohjaimen toiminnassa voi olla ongelma",
                 "Grafiikka-ajurissa voi olla virhe",
@@ -407,12 +419,12 @@ def analyze_gpu_stress(status, message, details):
             "evidence": evidence
         })
 
-    elif status == "WARNING":
+    elif gpu_stress_status == "WARNING":
         findings.append({
             "component": "GPU",
             "severity": "WARNING",
             "title": "GPU-rasitustesti poikkesi normaalista",
-            "observation": message,
+            "observation": gpu_stress_message,
             "possible_causes": [
                 "GPU-testin suorittaminen keskeytyi poikkeavasti",
                 "GPU-testin pysäyttäminen ei onnistunut normaalisti",
@@ -426,12 +438,12 @@ def analyze_gpu_stress(status, message, details):
             "evidence": evidence
         })
 
-    elif status == "UNKNOWN":
+    elif gpu_stress_status == "UNKNOWN":
         findings.append({
             "component": "GPU",
             "severity": "UNKNOWN",
             "title": "GPU-testin tulosta ei voitu määrittää",
-            "observation": message,
+            "observation": gpu_stress_message,
             "possible_causes": [
                 "GPU-testin käynnistäminen epäonnistui",
                 "Grafiikka-ajuria tai näyttöistuntoa ei voitu käyttää",
@@ -446,12 +458,12 @@ def analyze_gpu_stress(status, message, details):
         })
 
     # Tuntematon testitila käsitellään UNKNOWN-tilana
-    elif status != "PASS":
+    elif gpu_stress_status != "PASS":
         findings.append({
             "component": "GPU",
             "severity": "UNKNOWN",
             "title": "GPU-testin tilaa ei tunnistettu",
-            "observation": message,
+            "observation": gpu_stress_message,
             "possible_causes": [
                 "Testin palauttama tila ei ole tunnettu"
             ],
@@ -513,6 +525,7 @@ def analyze_gpu_stress(status, message, details):
         peak = sensor.get("max_c")
         max_limit = sensor.get("max_limit_c")
         critical_limit = sensor.get("critical_limit_c")
+        emergency_limit = sensor.get("emergency_limit_c")
 
         # Virheellistä lämpötilalukemaa ei arvioida
         if not valid_number(peak):
@@ -521,11 +534,18 @@ def analyze_gpu_stress(status, message, details):
 
         has_max_limit = valid_number(max_limit)
         has_critical_limit = valid_number(critical_limit)
+        has_emergency_limit = valid_number(emergency_limit)
 
-        # Tarkistetaan ensin kriittinen lämpötilaraja
+        # Tarkistetaan kriittiset ja hätälämpötilarajat
+        critical_limits = [
+            value
+            for value in (critical_limit, emergency_limit)
+            if valid_number(value)
+        ]
+
         if (
-            has_critical_limit
-            and peak >= critical_limit
+            critical_limits
+            and peak >= min(critical_limits)
         ):
             critical_sensors[sensor_id] = sensor
             continue
@@ -537,7 +557,11 @@ def analyze_gpu_stress(status, message, details):
 
         # Jos anturi ei ilmoita raja-arvoja,
         # lämpötilan terveystilaa ei voida arvioida
-        if not has_max_limit and not has_critical_limit:
+        if not (
+            has_max_limit
+            or has_critical_limit
+            or has_emergency_limit
+        ):
             sensors_without_limits.append(sensor_id)
 
     temperature_evidence = {

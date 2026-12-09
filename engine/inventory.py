@@ -66,36 +66,61 @@ def get_basic_info():
 
 # Cpu info:n haku
 def get_cpu_info():
-  # Haetaan cpu tiedot
-  processor = cpuinfo.get_cpu_info()
+  # Haetaan CPU-tiedot turvallisesti
+  try:
+    processor = cpuinfo.get_cpu_info()
 
-  # Palautetaan cpu:n malli, valmistaja, ytimien ja säikeiden määrä
+    if not isinstance(processor, dict):
+      processor = {}
+
+  except Exception:
+    processor = {}
+
+  try:
+    physical_cores = psutil.cpu_count(logical=False)
+  except Exception:
+    physical_cores = None
+
+  try:
+    logical_threads = psutil.cpu_count(logical=True)
+  except Exception:
+    logical_threads = None
+
   return {
     "model": processor.get("brand_raw"),
     "manufacturer": processor.get("vendor_id_raw"),
-    "physical_cores": psutil.cpu_count(logical=False),
-    "logical_threads": psutil.cpu_count(logical=True)
+    "physical_cores": physical_cores,
+    "logical_threads": logical_threads
   }
 
 # RAM muistin tiedot
 def get_memory_info():
-  # haetaan koneesta ram muistit
-  memory = psutil.virtual_memory()
+  try:
+    memory = psutil.virtual_memory()
+    total_gb = bytes_to_gb(memory.total)
 
-  # Palautetaan ram muistin määrä gigatavuissa sekä moduulit (vielä tässä vaiheessa tyhjä lista)
+  except Exception:
+    total_gb = None
+
   return {
-    "total_gb": bytes_to_gb(memory.total),
+    "total_gb": total_gb,
     "modules": []
   }
 
 # Netti tiedot
 def get_network_info():
-  # Palauttaa listan verrkosovittimista
-  return list(psutil.net_if_addrs().keys())
+  # Palauttaa listan verkkosovittimista
+  try:
+    return list(psutil.net_if_addrs().keys())
+  except Exception:
+    return []
 
 # Akun tiedot esim. läppäreissä (Ei vielä testattu)
 def get_battery_info():
-  battery = psutil.sensors_battery()
+  try:
+    battery = psutil.sensors_battery()
+  except Exception:
+    battery = None
 
   # Jos akku tunnistetaan niin palautetaan sen tiedot
   if battery is not None:
@@ -191,12 +216,20 @@ def get_linux_hardware():
   if output:
     try:
       # Poimitaan laitelista JSON-datasta
-      devices = json.loads(output).get(
-        "blockdevices", []
-      )
+      data = json.loads(output)
+
+      if not isinstance(data, dict):
+        data = {}
+
+      devices = data.get("blockdevices", [])
+
+      if not isinstance(devices, list):
+        devices = []
 
       # Käydään jokainen laite läpi
       for device in devices:
+        if not isinstance(device, dict):
+          continue
         # Jos laite ei ole tyyppiä "disk" niin mennään seuraavaan laitteesseen
         if device.get("type") != "disk":
           continue
@@ -219,22 +252,35 @@ def get_linux_hardware():
   graphics_cards = []
 
   # Haetaan lista PCI- väylän laitteista
-  pci_output = run_command(["lspci"])
+  pci_output = run_command(["lspci", "-nn"])
 
   # Tarkistetaan palautettiinko mitään
   if pci_output:
     # Käydään läpi rivi kerrallaan
     for line in pci_output.splitlines():
-      # Etsitään rivejä jotka viittaa näytönohjaimeen tai johonkin muuhun grafiikka piiriin
-      if any(
-        label in line
+      lower_line = line.lower()
+
+      is_graphics = any(
+        label in lower_line
         for label in (
-          "VGA compatible controller",
-          "3D controller",
-          "Display controller"
+          "vga compatible controller",
+          "3d controller",
+          "display controller"
         )
-      ):
-      # lisätään graphics_cards listaan malli
+      )
+
+      # Tarkistetaan myös PCI-laiteluokat
+      if not is_graphics:
+        is_graphics = any(
+          class_id in lower_line
+          for class_id in (
+            "[0300]",
+            "[0302]",
+            "[0380]"
+          )
+        )
+
+      if is_graphics:
         graphics_cards.append({
           "model": line
         })
