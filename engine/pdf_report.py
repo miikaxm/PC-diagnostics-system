@@ -66,7 +66,55 @@ DETAIL_LABELS = {
 
     "temperature_monitoring_available": "Lämpötilaseuranta käytössä",
     "temperature_monitoring_sample_count": "Lämpötilanäytteitä",
-    "temperature_monitoring_interval_seconds": "Näytteenottoväli (s)"
+    "temperature_monitoring_interval_seconds": "Näytteenottoväli (s)",
+
+    "health_percent": "Akun kunto",
+    "health_source": "Kuntolaskennan tietolähde",
+    "charge_percent": "Akun varaustaso",
+    "energy_now_wh": "Nykyinen energia",
+    "energy_full_wh": "Täyden latauksen kapasiteetti",
+    "energy_full_design_wh": "Suunniteltu kapasiteetti",
+    "charge_now_ah": "Nykyinen sähkövaraus",
+    "charge_full_ah": "Täyden latauksen sähkövaraus",
+    "charge_full_design_ah": "Suunniteltu sähkövaraus",
+    "cycle_count": "Lataussyklit",
+    "voltage_now_v": "Akun jännite",
+    "battery_status": "Akun tila",
+    "manufacturer": "Akun valmistaja",
+    "serial_number": "Akun sarjanumero",
+    "technology": "Akun teknologia",
+
+    "health_percent": "Akun kuntoprosentti",
+    "capacity_health_percent": "Kapasiteetista laskettu kunto",
+    "vendor_state_of_health_percent": "Valmistajan ilmoittama SoH",
+    "health_source": "Kuntoarvion tietolähde",
+    "health_status": "Valmistajan terveystila",
+    "temperature_c": "Akun lämpötila (°C)",
+    "temp_alert_max_c": "Lämpötilan yläraja (°C)",
+    "temp_alert_min_c": "Lämpötilan alaraja (°C)",
+    "internal_resistance_milliohm": "Sisäinen resistanssi (mΩ)",
+    "voltage_now_v": "Hetkellinen jännite (V)",
+    "voltage_avg_v": "Keskimääräinen jännite (V)",
+    "current_now_a": "Hetkellinen virta (A)",
+    "current_avg_a": "Keskimääräinen virta (A)",
+    "power_w": "Hetkellinen teho (W)",
+    "power_direction": "Virran suunta",
+    "time_to_empty_minutes": "Arvioitu tyhjenemisaika (min)",
+    "time_to_full_minutes": "Arvioitu latautumisaika (min)",
+    "capacity_error_margin_percent": "Kapasiteetin virhemarginaali (%)",
+    "authentic": "Valmistajan aitoustieto",
+
+    "energy_now_wh": "Nykyinen energia (Wh)",
+    "energy_full_wh": "Täyden latauksen kapasiteetti (Wh)",
+    "energy_full_design_wh": "Alkuperäinen kapasiteetti (Wh)",
+    "charge_now_ah": "Nykyinen sähkövaraus (Ah)",
+    "charge_full_ah": "Täyden latauksen sähkövaraus (Ah)",
+    "charge_full_design_ah": "Alkuperäinen sähkövaraus (Ah)",
+    "lowest_health_battery": "Heikkokuntoisin akku",
+    "unassessed_batteries": "Arvioimatta jääneet akut",
+    "health_alerts": "Akun terveystilan havainnot",
+    "temperature_alerts": "Lämpötilahavainnot",
+    "measurement_warnings": "Mittauksen rajoitukset",
 }
 
 
@@ -566,7 +614,8 @@ def get_test_display_name(result):
         "cpu_stress": "CPU-kuormitustesti",
         "memory_stress": "RAM-muistitesti",
         "gpu_stress": "GPU-kuormitustesti",
-        "temperature": "Lämpötilojen tarkistus"
+        "temperature": "Lämpötilojen tarkistus",
+        "battery": "Akun kuntotesti"
     }
 
     return names.get(
@@ -672,6 +721,35 @@ def build_result_detail_rows(details):
     }
 
     for key, value in details.items():
+        # Näytetään jokaisen akun tiedot erikseen.
+        if key == "batteries" and isinstance(value, list):
+            for battery in value:
+                if not isinstance(battery, dict):
+                    continue
+
+                battery_name = battery.get("name", "Tuntematon akku")
+
+                battery_rows = [
+                    ("Kunto", battery.get("health_percent")),
+                    ("Varaustaso", battery.get("charge_percent")),
+                    ("Terveystila", battery.get("health_status")),
+                    ("Lämpötila", battery.get("temperature_c")),
+                    (
+                        "Sisäinen resistanssi",
+                        battery.get("internal_resistance_milliohm")
+                    ),
+                    ("Lataussyklit", battery.get("cycle_count")),
+                    ("Hetkellinen teho", battery.get("power_w"))
+                ]
+
+                for label, item_value in battery_rows:
+                    if item_value is not None:
+                        rows.append((
+                            f"{battery_name} - {label}",
+                            item_value
+                        ))
+
+            continue
 
         if key.lower() in hidden_keys:
             continue

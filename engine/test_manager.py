@@ -9,6 +9,7 @@ from tests.cpu.cpu_stress_test import run_cpu_stress_test
 from tests.memory.memory_stress_test import run_memory_stress_test
 from tests.cooling.temperature_test import run_temperature_test
 from tests.gpu.gpu_stress_test import run_gpu_stress_test
+from tests.battery.battery_test import run_battery_test
 
 # Ajettavat testit (tällä hetkellä kaikki voidaan myöhemmin muokata käyttöliittymästä)
 TESTS = {
@@ -16,7 +17,8 @@ TESTS = {
   "cpu_stress": run_cpu_stress_test,
   "memory_stress": run_memory_stress_test,
   "temperature": run_temperature_test,
-  "gpu_stress": run_gpu_stress_test
+  "gpu_stress": run_gpu_stress_test,
+  "battery": run_battery_test,
 }
 
 # Testien ajo

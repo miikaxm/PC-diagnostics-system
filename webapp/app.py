@@ -43,7 +43,8 @@ TEST_NAMES = {
   "cpu_stress": "CPU-kuormitustesti",
   "memory_stress": "RAM-muistitesti",
   "temperature": "Lämpötilojen tarkistus",
-  "gpu_stress": "GPU-kuormitustesti"
+  "gpu_stress": "GPU-kuormitustesti",
+  "battery": "Akun kuntotesti"
 }
 
 # Yhdentesti ajon tila

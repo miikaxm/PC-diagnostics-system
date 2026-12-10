@@ -38,6 +38,13 @@ def analyze_test_run(test_run):
                 analyze_memory_stress(status, message, details)
             )
 
+        # Akun kuntotestin tulosten analysointi
+        elif test_id == "battery":
+            analyzed_tests += 1
+            findings.extend(
+                analyze_battery_test(status, message, details)
+            )
+
         # Jos testi on lämpötilatesti niin tarkistetaan se
         elif test_id == "temperature":
             analyzed_tests += 1
@@ -313,6 +320,135 @@ def analyze_cpu_stress(status, message, details):
             finding["evidence"]["thermal_throttling_changes"] = (
                 thermal_throttling_changes
             )
+
+    return findings
+
+
+# Akun kuntotestin tulosten analysointi
+def analyze_battery_test(status, message, details):
+    findings = []
+
+    # Akun puuttuminen ei tarkoita laitteistovikaa.
+    if details.get("battery_present") is not True:
+        return findings
+
+    health_percent = details.get("health_percent")
+
+    evidence = {
+        "health_percent": health_percent,
+        "capacity_health_percent": details.get(
+            "capacity_health_percent"
+        ),
+        "vendor_state_of_health_percent": details.get(
+            "vendor_state_of_health_percent"
+        ),
+        "health_source": details.get("health_source"),
+        "charge_percent": details.get("charge_percent"),
+        "energy_full_wh": details.get("energy_full_wh"),
+        "energy_full_design_wh": details.get(
+            "energy_full_design_wh"
+        ),
+        "cycle_count": details.get("cycle_count"),
+        "battery_status": details.get("battery_status"),
+        "health_status": details.get("health_status"),
+        "temperature_c": details.get("temperature_c"),
+        "internal_resistance_milliohm": details.get(
+            "internal_resistance_milliohm"
+        ),
+        "voltage_now_v": details.get("voltage_now_v"),
+        "current_now_a": details.get("current_now_a"),
+        "power_w": details.get("power_w"),
+        "power_direction": details.get("power_direction"),
+        "time_to_empty_minutes": details.get(
+            "time_to_empty_minutes"
+        ),
+        "time_to_full_minutes": details.get(
+            "time_to_full_minutes"
+        ),
+        "capacity_error_margin_percent": details.get(
+            "capacity_error_margin_percent"
+        ),
+        "health_alerts": details.get("health_alerts", []),
+        "temperature_alerts": details.get(
+            "temperature_alerts", []
+        ),
+        "measurement_warnings": details.get(
+            "measurement_warnings", []
+        )
+    }
+
+    # Kaikki akun tarkistukset onnistuivat.
+    if status == "PASS":
+        return findings
+
+    # Vakava akun terveystilan ongelma.
+    if status == "FAIL":
+        findings.append({
+            "component": "Battery",
+            "severity": "FAIL",
+            "title": "Akun terveystilassa havaittiin vakava ongelma",
+            "observation": message,
+            "possible_causes": [
+                "Akun ohjain ilmoittaa vakavasta terveystilan ongelmasta",
+                "Akun sisäinen suojapiiri on havainnut poikkeaman",
+                "Akussa voi olla sähköinen tai lämpötilaan liittyvä ongelma"
+            ],
+            "recommendations": [
+                "Vältä akun tarpeetonta kuormittamista",
+                "Tarkista akun valmistajan ilmoittama terveystila",
+                "Tarkista akun ja latausjärjestelmän toiminta",
+                "Selvitä akun vaihtamisen tarve"
+            ],
+            "evidence": evidence
+        })
+
+        return findings
+
+    # Akun kapasiteetti, terveystila tai lämpötila poikkeaa normaalista.
+    if status == "WARNING":
+        recommendations = [
+            "Seuraa akun kapasiteetin ja kunnon kehittymistä",
+            "Tarkista akun lämpötila ja terveystila",
+            "Harkitse akun vaihtamista, jos käyttöaika on selvästi lyhentynyt"
+        ]
+
+        findings.append({
+            "component": "Battery",
+            "severity": "WARNING",
+            "title": "Akun kunnossa havaittiin poikkeama",
+            "observation": message,
+            "possible_causes": [
+                "Akun luonnollinen ikääntyminen",
+                "Akun kapasiteetin heikentyminen",
+                "Akun lämpötila poikkeaa valmistajan ilmoittamasta rajasta",
+                "Akun ohjain ilmoittaa poikkeavasta terveystilasta"
+            ],
+            "recommendations": recommendations,
+            "evidence": evidence
+        })
+
+        return findings
+
+    # Akun kuntotietoja ei saatu riittävästi.
+    if status == "UNKNOWN":
+        findings.append({
+            "component": "Battery",
+            "severity": "UNKNOWN",
+            "title": "Akun kuntoa ei voitu määrittää",
+            "observation": message,
+            "possible_causes": [
+                "Linux ei tarjoa akun kapasiteettitietoja",
+                "Akun valmistaja ei ilmoita terveystietoja",
+                "Akun mittausarvot ovat puutteellisia",
+                "Akun ominaisuuksia ei tueta käytetyssä ajurissa"
+            ],
+            "recommendations": [
+                "Tarkista akun tiedot Linuxin power_supply-rajapinnasta",
+                "Tarkista löytyvätkö akun kapasiteettiarvot",
+                "Toista akkutesti, jos tarvittavat tiedot ovat saatavilla"
+            ],
+            "evidence": evidence
+        })
 
     return findings
 
