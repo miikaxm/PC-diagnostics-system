@@ -345,8 +345,31 @@ def analyze_battery_test(status, message, details):
 
     health_percent = details.get("health_percent")
 
+    # Varmistetaan hälytyslistojen oikea tyyppi.
+    def get_alert_list(key):
+        value = details.get(key, [])
+        return value if isinstance(value, list) else []
+
+    health_alerts = get_alert_list("health_alerts")
+    temperature_alerts = get_alert_list("temperature_alerts")
+    charging_alerts = get_alert_list("charging_alerts")
+    discharge_alerts = get_alert_list("discharge_alerts")
+    shutdown_risk_alerts = get_alert_list("shutdown_risk_alerts")
+    measurement_warnings = get_alert_list("measurement_warnings")
+    monitoring_warnings = get_alert_list("monitoring_warnings")
+
+    external_power_sources = details.get("external_power_sources")
+    if not isinstance(external_power_sources, list):
+        external_power_sources = []
+
+    monitoring = details.get("monitoring")
+    if not isinstance(monitoring, dict):
+        monitoring = {}
+
     evidence = {
+        # Akun kunto
         "health_percent": health_percent,
+        "health_condition": details.get("health_condition"),
         "capacity_health_percent": details.get(
             "capacity_health_percent"
         ),
@@ -354,12 +377,25 @@ def analyze_battery_test(status, message, details):
             "vendor_state_of_health_percent"
         ),
         "health_source": details.get("health_source"),
+
+        # Varaus ja kapasiteetti
         "charge_percent": details.get("charge_percent"),
+        "energy_now_wh": details.get("energy_now_wh"),
         "energy_full_wh": details.get("energy_full_wh"),
         "energy_full_design_wh": details.get(
             "energy_full_design_wh"
         ),
+        "charge_now_ah": details.get("charge_now_ah"),
+        "charge_full_ah": details.get("charge_full_ah"),
+        "charge_full_design_ah": details.get(
+            "charge_full_design_ah"
+        ),
+        "capacity_error_margin_percent": details.get(
+            "capacity_error_margin_percent"
+        ),
         "cycle_count": details.get("cycle_count"),
+
+        # Akun sähköiset tiedot
         "battery_status": details.get("battery_status"),
         "health_status": details.get("health_status"),
         "temperature_c": details.get("temperature_c"),
@@ -367,6 +403,9 @@ def analyze_battery_test(status, message, details):
             "internal_resistance_milliohm"
         ),
         "voltage_now_v": details.get("voltage_now_v"),
+        "voltage_min_design_v": details.get(
+            "voltage_min_design_v"
+        ),
         "current_now_a": details.get("current_now_a"),
         "power_w": details.get("power_w"),
         "power_direction": details.get("power_direction"),
@@ -376,21 +415,134 @@ def analyze_battery_test(status, message, details):
         "time_to_full_minutes": details.get(
             "time_to_full_minutes"
         ),
-        "capacity_error_margin_percent": details.get(
-            "capacity_error_margin_percent"
+
+        # Lataus- ja purkautumisseuranta
+        "external_power_online": details.get(
+            "external_power_online"
         ),
-        "health_alerts": details.get("health_alerts", []),
-        "temperature_alerts": details.get(
-            "temperature_alerts", []
+        "external_power_sources": external_power_sources,
+        "discharge_rate_percent_per_hour": details.get(
+            "discharge_rate_percent_per_hour"
         ),
-        "measurement_warnings": details.get(
-            "measurement_warnings", []
+        "charge_change_percent": details.get(
+            "charge_change_percent"
+        ),
+        "charging_progress_detected": details.get(
+            "charging_progress_detected"
+        ),
+        "charge_behaviour": details.get("charge_behaviour"),
+        "charge_control_start_threshold": details.get(
+            "charge_control_start_threshold"
+        ),
+        "charge_control_end_threshold": details.get(
+            "charge_control_end_threshold"
+        ),
+        "capacity_level": details.get("capacity_level"),
+
+        # Seurannan tiedot
+        "monitoring": monitoring,
+        "monitoring_warnings": monitoring_warnings,
+
+        # Havaitut poikkeamat
+        "health_alerts": health_alerts,
+        "temperature_alerts": temperature_alerts,
+        "charging_alerts": charging_alerts,
+        "discharge_alerts": discharge_alerts,
+        "shutdown_risk_alerts": shutdown_risk_alerts,
+        "measurement_warnings": measurement_warnings,
+
+        "shutdown_detection_note": details.get(
+            "shutdown_detection_note"
         )
     }
+
+    # Tarkistetaan myös, ettei PASS-tila ole ristiriidassa
+    # testin palauttamien varsinaisten hälytysten kanssa.
+    has_alerts = any((
+        health_alerts,
+        temperature_alerts,
+        charging_alerts,
+        discharge_alerts,
+        shutdown_risk_alerts
+    ))
+
+    if status == "PASS" and has_alerts:
+        status = "WARNING"
 
     # Kaikki akun tarkistukset onnistuivat.
     if status == "PASS":
         return findings
+
+    # Mahdolliset syyt ja suositukset muodostetaan havaintojen mukaan.
+    possible_causes = [
+        "Akun luonnollinen ikääntyminen",
+        "Akun kapasiteetin heikentyminen"
+    ]
+
+    recommendations = [
+        "Seuraa akun kapasiteetin ja kunnon kehittymistä",
+        "Tarkista akun lämpötila ja terveystila"
+    ]
+
+    # Akun kapasiteetin heikkeneminen.
+    if health_percent is not None and health_percent < 90:
+        possible_causes.append(
+            "Akun täysi kapasiteetti on pienentynyt alkuperäisestä."
+        )
+        recommendations.append(
+            "Harkitse akun vaihtamista, jos käyttöaika on selvästi lyhentynyt."
+        )
+
+    # Nopea purkautuminen.
+    if discharge_alerts:
+        possible_causes.append(
+            "Akun varaustaso laski seurannan aikana tavallista nopeammin."
+        )
+        possible_causes.append(
+            "Suuri järjestelmäkuormitus tai taustaprosessit voivat "
+            "lisätä akun kulutusta."
+        )
+        recommendations.extend([
+            "Toista purkautumisen seuranta vastaavissa olosuhteissa.",
+            "Tarkista prosessorin, näytönohjaimen ja muiden laitteiden kuormitus.",
+            "Vertaa akun kulutusta kevyessä ja normaalissa käytössä."
+        ])
+
+    # Latausongelmat.
+    if charging_alerts:
+        possible_causes.append(
+            "Akun latauskäyttäytymisessä havaittiin poikkeama."
+        )
+        possible_causes.append(
+            "Laturi, latausliitin, virtalähde tai akun ohjain "
+            "voi aiheuttaa latausongelman."
+        )
+        recommendations.extend([
+            "Tarkista laturin ja latausliittimen toiminta.",
+            "Kokeile valmistajan mukaista yhteensopivaa virtalähdettä.",
+            "Toista latauksen seuranta pidemmällä mittausjaksolla."
+        ])
+
+    # Sammumisriski.
+    if shutdown_risk_alerts:
+        possible_causes.append(
+            "Akun varaustaso tai jännite on saavuttanut kriittisen tason."
+        )
+        recommendations.extend([
+            "Kytke verkkovirta mahdollisimman pian.",
+            "Tallenna avoimet työt ja varmuuskopioi tärkeät tiedot.",
+            "Tarkista akun ja latausjärjestelmän toiminta."
+        ])
+
+    # Lämpötilapoikkeamat.
+    if temperature_alerts:
+        possible_causes.append(
+            "Akun lämpötila on saavuttanut laitteen ilmoittaman hälytysrajan."
+        )
+        recommendations.extend([
+            "Tarkista akun lämpötila ja jäähdytysolosuhteet.",
+            "Vältä akun voimakasta kuormittamista lämpötilapoikkeaman aikana."
+        ])
 
     # Vakava akun terveystilan ongelma.
     if status == "FAIL":
@@ -415,25 +567,15 @@ def analyze_battery_test(status, message, details):
 
         return findings
 
-    # Akun kapasiteetti, terveystila tai lämpötila poikkeaa normaalista.
+    # Akun kapasiteetissa, lämpötilassa, latauksessa tai purkautumisessa
+    # havaittiin poikkeama.
     if status == "WARNING":
-        recommendations = [
-            "Seuraa akun kapasiteetin ja kunnon kehittymistä",
-            "Tarkista akun lämpötila ja terveystila",
-            "Harkitse akun vaihtamista, jos käyttöaika on selvästi lyhentynyt"
-        ]
-
         findings.append({
             "component": "Battery",
             "severity": "WARNING",
-            "title": "Akun kunnossa havaittiin poikkeama",
+            "title": "Akun kunnossa tai toiminnassa havaittiin poikkeama",
             "observation": message,
-            "possible_causes": [
-                "Akun luonnollinen ikääntyminen",
-                "Akun kapasiteetin heikentyminen",
-                "Akun lämpötila poikkeaa valmistajan ilmoittamasta rajasta",
-                "Akun ohjain ilmoittaa poikkeavasta terveystilasta"
-            ],
+            "possible_causes": possible_causes,
             "recommendations": recommendations,
             "evidence": evidence
         })
@@ -445,18 +587,20 @@ def analyze_battery_test(status, message, details):
         findings.append({
             "component": "Battery",
             "severity": "UNKNOWN",
-            "title": "Akun kuntoa ei voitu määrittää",
+            "title": "Akun kuntoa tai toimintaa ei voitu määrittää",
             "observation": message,
             "possible_causes": [
                 "Linux ei tarjoa akun kapasiteettitietoja",
                 "Akun valmistaja ei ilmoita terveystietoja",
                 "Akun mittausarvot ovat puutteellisia",
-                "Akun ominaisuuksia ei tueta käytetyssä ajurissa"
+                "Akun ominaisuuksia ei tueta käytetyssä ajurissa",
+                "Akun ajalliseen seurantaan ei saatu riittävästi näytteitä"
             ],
             "recommendations": [
                 "Tarkista akun tiedot Linuxin power_supply-rajapinnasta",
                 "Tarkista löytyvätkö akun kapasiteettiarvot",
-                "Toista akkutesti, jos tarvittavat tiedot ovat saatavilla"
+                "Toista akkutesti, jos tarvittavat tiedot ovat saatavilla",
+                "Tarkista akun seurantaan liittyvät mittausvaroitukset"
             ],
             "evidence": evidence
         })

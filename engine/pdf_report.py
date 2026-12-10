@@ -115,6 +115,34 @@ DETAIL_LABELS = {
     "health_alerts": "Akun terveystilan havainnot",
     "temperature_alerts": "Lämpötilahavainnot",
     "measurement_warnings": "Mittauksen rajoitukset",
+
+    "health_condition": "Akun kuntoluokka",
+
+    "external_power_online": "Verkkovirta kytketty",
+    "external_power_sources": "Virtalähteet",
+    "charge_behaviour": "Latauksen ohjaustila",
+    "charge_control_start_threshold": "Latauksen aloitusraja (%)",
+    "charge_control_end_threshold": "Latauksen lopetusraja (%)",
+    "charging_progress_detected": "Latauksen eteneminen havaittu",
+
+    "discharge_rate_percent_per_hour": "Purkautumisnopeus (%/h)",
+    "charge_change_percent": "Varaustason muutos seurannan aikana (%)",
+    "capacity_level": "Akun varaustason luokitus",
+    "shutdown_risk_alerts": "Sammumisriskin varoitukset",
+    "shutdown_detection_note": "Sammumisen tunnistamisen rajoitukset",
+
+    "monitoring": "Akun toimintaseuranta",
+    "monitoring_available": "Seuranta käytettävissä",
+    "monitoring_duration_seconds": "Seurannan kesto (s)",
+    "monitoring_sample_count": "Seurantanäytteiden määrä",
+    "monitoring_warnings": "Seurannan rajoitukset",
+
+    "charging_alerts": "Latauksen poikkeamat",
+    "discharge_alerts": "Purkautumisen poikkeamat",
+
+    "voltage_min_design_v": "Suunnittelun vähimmäisjännite (V)",
+    "unassessed_batteries": "Arvioimatta jääneet akut",
+    "lowest_health_battery": "Heikkokuntoisin akku",
 }
 
 
@@ -701,9 +729,164 @@ def build_temperature_rows(sensors):
 
     return rows
 
+def format_alert_list(value):
+    """Muuttaa hälytyslistan luettavaksi tekstiksi."""
+
+    if not isinstance(value, list):
+        return format_value(value)
+
+    return "; ".join(
+        str(item)
+        for item in value
+    )
+
+
+def format_external_power_sources(sources):
+    """Muodostaa virtalähteistä luettavan yhteenvedon."""
+
+    if not isinstance(sources, list) or not sources:
+        return "Ei tietoja"
+
+    values = []
+
+    for source in sources:
+        if not isinstance(source, dict):
+            continue
+
+        name = source.get("name", "Tuntematon")
+        source_type = source.get("type", "Tuntematon")
+
+        online = source.get("online")
+
+        if online is True:
+            status = "Kytketty"
+        elif online is False:
+            status = "Ei kytketty"
+        else:
+            status = "Ei tietoa"
+
+        values.append(
+            f"{name} ({source_type}): {status}"
+        )
+
+    return "; ".join(values) if values else "Ei tietoja"
+
+
+def build_monitoring_rows(monitoring, prefix="Akun seuranta"):
+    """Muuttaa akun ajallisen seurannan tiedot PDF-riveiksi."""
+
+    if not isinstance(monitoring, dict):
+        return []
+
+    rows = []
+
+    for key, value in monitoring.items():
+
+        if value is None or value == []:
+            continue
+
+        label = DETAIL_LABELS.get(
+            key,
+            key.replace("_", " ").capitalize()
+        )
+
+        if isinstance(value, list):
+            value = format_alert_list(value)
+
+        elif isinstance(value, dict):
+            continue
+
+        value = format_detail_value(key, value)
+
+        rows.append((
+            f"{prefix} - {label}",
+            value
+        ))
+
+    return rows
+
+
+def build_battery_rows(battery):
+    """Muodostaa yhden akun kaikista tiedoista raporttirivit."""
+
+    if not isinstance(battery, dict):
+        return []
+
+    battery_name = battery.get("name", "Tuntematon akku")
+
+    rows = []
+
+    if battery.get("battery_present") is False:
+        return [
+            (f"{battery_name} - Akun tunnistus", "Akkua ei havaittu")
+        ]
+
+    rows.append((
+        f"{battery_name} - Akun tunnistus",
+        "Akku tunnistettu"
+    ))
+
+    alert_keys = {
+        "health_alerts",
+        "temperature_alerts",
+        "charging_alerts",
+        "discharge_alerts",
+        "shutdown_risk_alerts",
+        "measurement_warnings",
+        "monitoring_warnings"
+    }
+
+    ignored_keys = {
+        "name",
+        "battery_present",
+        "monitoring",
+        "fatal_health_issue"
+    }
+
+    for key, value in battery.items():
+
+        if key in ignored_keys:
+            continue
+
+        if value is None or value == []:
+            continue
+
+        label = DETAIL_LABELS.get(
+            key,
+            key.replace("_", " ").capitalize()
+        )
+
+        if key in alert_keys:
+            value = format_alert_list(value)
+
+        elif isinstance(value, dict):
+            continue
+
+        elif isinstance(value, list):
+            value = format_alert_list(value)
+
+        value = format_detail_value(key, value)
+
+        rows.append((
+            f"{battery_name} - {label}",
+            value
+        ))
+
+    # Ajallisen seurannan tiedot omaksi kokonaisuudekseen.
+    monitoring = battery.get("monitoring")
+
+    if isinstance(monitoring, dict):
+        rows.extend(
+            build_monitoring_rows(
+                monitoring,
+                prefix=f"{battery_name} - Seuranta"
+            )
+        )
+
+    return rows
 
 def build_result_detail_rows(details):
-    """Poimii testituloksista vain raporttiin sopivat tiedot."""
+    """Poimii testituloksista PDF-raporttiin sopivat tiedot."""
 
     if not isinstance(details, dict):
         return []
@@ -720,48 +903,110 @@ def build_result_detail_rows(details):
         "stop_signal"
     }
 
+    batteries = details.get("batteries")
+
+    has_battery_list = (
+        isinstance(batteries, list)
+        and len(batteries) > 0
+    )
+
+    # Näytetään jokaisen akun tiedot erikseen.
+    if has_battery_list:
+        for battery in batteries:
+            rows.extend(
+                build_battery_rows(battery)
+            )
+
+    # Yhden akun mittaustiedot näkyvät jo akun omassa osiossa.
+    single_battery_keys = {
+        "health_percent",
+        "health_condition",
+        "health_source",
+        "capacity_health_percent",
+        "vendor_state_of_health_percent",
+        "charge_percent",
+        "energy_now_wh",
+        "energy_full_wh",
+        "energy_full_design_wh",
+        "charge_now_ah",
+        "charge_full_ah",
+        "charge_full_design_ah",
+        "capacity_error_margin_percent",
+        "cycle_count",
+        "temperature_c",
+        "temp_alert_max_c",
+        "temp_alert_min_c",
+        "temp_max_c",
+        "temp_min_c",
+        "internal_resistance_milliohm",
+        "voltage_now_v",
+        "voltage_avg_v",
+        "voltage_min_design_v",
+        "current_now_a",
+        "current_avg_a",
+        "power_w",
+        "power_direction",
+        "time_to_empty_minutes",
+        "time_to_full_minutes",
+        "authentic",
+        "capacity_level",
+        "charge_behaviour",
+        "charge_control_start_threshold",
+        "charge_control_end_threshold",
+        "discharge_rate_percent_per_hour",
+        "charge_change_percent",
+        "charging_progress_detected",
+        "battery_status",
+        "health_status",
+        "manufacturer",
+        "model",
+        "serial_number",
+        "technology",
+        "monitoring"
+    }
+
     for key, value in details.items():
-        # Näytetään jokaisen akun tiedot erikseen.
-        if key == "batteries" and isinstance(value, list):
-            for battery in value:
-                if not isinstance(battery, dict):
-                    continue
-
-                battery_name = battery.get("name", "Tuntematon akku")
-
-                battery_rows = [
-                    ("Kunto", battery.get("health_percent")),
-                    ("Varaustaso", battery.get("charge_percent")),
-                    ("Terveystila", battery.get("health_status")),
-                    ("Lämpötila", battery.get("temperature_c")),
-                    (
-                        "Sisäinen resistanssi",
-                        battery.get("internal_resistance_milliohm")
-                    ),
-                    ("Lataussyklit", battery.get("cycle_count")),
-                    ("Hetkellinen teho", battery.get("power_w"))
-                ]
-
-                for label, item_value in battery_rows:
-                    if item_value is not None:
-                        rows.append((
-                            f"{battery_name} - {label}",
-                            item_value
-                        ))
-
-            continue
 
         if key.lower() in hidden_keys:
             continue
 
+        if key == "batteries":
+            continue
+
+        # Yhden akun tiedot esitetään akun omassa osiossa.
+        if has_battery_list and len(batteries) == 1:
+            if key in single_battery_keys:
+                continue
+
         if value is None or value == "":
+            continue
+
+        # Seurannan sisäkkäiset tiedot.
+        if key == "monitoring":
+            rows.extend(
+                build_monitoring_rows(value)
+            )
+            continue
+
+        # Virtalähteiden tiedot.
+        if key == "external_power_sources":
+            rows.append((
+                DETAIL_LABELS.get(key, "Virtalähteet"),
+                format_external_power_sources(value)
+            ))
             continue
 
         # GPU-muistitestin tulos käsitellään erikseen.
         if key == "gpu_memory_test":
             if isinstance(value, dict):
-                memory_status = value.get("status", "UNKNOWN")
-                memory_message = value.get("message", "")
+                memory_status = value.get(
+                    "status",
+                    "UNKNOWN"
+                )
+                memory_message = value.get(
+                    "message",
+                    ""
+                )
 
                 text = str(memory_status)
 
@@ -782,25 +1027,30 @@ def build_result_detail_rows(details):
             )
             continue
 
-        # Pitkiä sisäkkäisiä rakenteita ei näytetä sellaisenaan.
+        # Muut sisäkkäiset sanakirjat jätetään pois.
         if isinstance(value, dict):
             continue
 
-        # Yksinkertaiset listat voidaan näyttää tekstinä.
+        # Listat käsitellään niiden sisällön mukaan.
         if isinstance(value, (list, tuple)):
-            if not all(
-                isinstance(item, (str, int, float, bool))
-                for item in value
-            ):
-                continue
 
             if not value:
                 continue
 
-            value = ", ".join(
-                str(item)
+            if all(
+                isinstance(item, (str, int, float, bool))
                 for item in value
-            )
+            ):
+                value = ", ".join(
+                    str(item)
+                    for item in value
+                )
+
+            elif key == "external_power_sources":
+                value = format_external_power_sources(value)
+
+            else:
+                continue
 
         label = DETAIL_LABELS.get(
             key,
@@ -812,7 +1062,6 @@ def build_result_detail_rows(details):
         rows.append((label, value))
 
     return rows
-
 
 def add_test_results(story, test_run, styles):
     """Lisää testitulokset ja yksittäiset mittaustiedot."""
@@ -958,7 +1207,7 @@ def add_bullet_list(story, title, items, styles):
 
 
 def build_evidence_rows(evidence):
-    """Poimii diagnoosin todisteista yksinkertaiset tiedot."""
+    """Poimii diagnoosin todisteista luettavat tiedot."""
 
     if not isinstance(evidence, dict):
         return []
@@ -967,10 +1216,7 @@ def build_evidence_rows(evidence):
 
     for key, value in evidence.items():
 
-        if value is None:
-            continue
-
-        if isinstance(value, (dict, list, tuple)):
+        if value is None or value == []:
             continue
 
         label = DETAIL_LABELS.get(
@@ -978,10 +1224,57 @@ def build_evidence_rows(evidence):
             key.replace("_", " ").capitalize()
         )
 
-        rows.append((label, value))
+        # Ajallinen akkujen seuranta.
+        if key == "monitoring" and isinstance(value, dict):
+            rows.extend(
+                build_monitoring_rows(
+                    value,
+                    prefix="Akun seuranta"
+                )
+            )
+            continue
+
+        # Virtalähteet.
+        if key == "external_power_sources":
+            rows.append((
+                label,
+                format_external_power_sources(value)
+            ))
+            continue
+
+        # Listat, kuten lataus- ja purkautumisvaroitukset.
+        if isinstance(value, (list, tuple)):
+            if not value:
+                continue
+
+            if all(
+                isinstance(item, (str, int, float, bool))
+                for item in value
+            ):
+                formatted = "; ".join(
+                    str(item)
+                    for item in value
+                )
+
+            else:
+                continue
+
+            rows.append((
+                label,
+                format_value(formatted)
+            ))
+            continue
+
+        # Muut sisäkkäiset tiedot jätetään tästä taulukosta pois.
+        if isinstance(value, dict):
+            continue
+
+        rows.append((
+            label,
+            format_detail_value(key, value)
+        ))
 
     return rows
-
 
 def add_diagnosis(story, diagnosis, styles):
     """Lisää diagnoosit ja suositellut toimenpiteet."""
