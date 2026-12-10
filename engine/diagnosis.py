@@ -19,6 +19,17 @@ def analyze_test_run(test_run):
         test_id = result.get("test_id")
         status = result.get("status", "UNKNOWN")
         message = result.get("message", "")
+
+        if isinstance(status, str):
+            status = status.strip().upper()
+        else:
+            status = "UNKNOWN"
+
+        if status not in {"PASS", "WARNING", "FAIL", "UNKNOWN"}:
+            status = "UNKNOWN"
+
+            if not message:
+                message = "Testi palautti tuntemattoman tilakoodin."
         details = result.get("details") or {}
 
         if not isinstance(details, dict):
