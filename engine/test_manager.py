@@ -93,7 +93,7 @@ def save_test_results(test_run):
   # Jos data kansiota ei ole luodaan se
   data_folder.mkdir(parents=True, exist_ok=True)
 
-  # TEhdään tiedosto nimi käyttäen testiajon id:tä
+  # Tehdään tiedosto nimi käyttäen testiajon id:tä
   filename = (
     data_folder / f"test_results_{test_run['run_id']}.json"
   )

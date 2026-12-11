@@ -1,4 +1,3 @@
-
 # Importit
 import json
 import sqlite3
@@ -12,8 +11,6 @@ DATABASE_PATH = (
   / "data"
   / "pc_diagnostics.db"
 )
-
-print(f"Käytössä oleva tietokanta: {DATABASE_PATH.resolve()}")
 
 # Tietokannan ja taulujen luonti
 def init_database():
@@ -246,7 +243,6 @@ def save_test_run(test_run, hardware_info=None):
   # Palautetaan tallennetun testikerran tunniste
   return run_id
 
-
 def list_test_runs(limit=50):
   # Varmistetaan että tietokanta on olemassa
   init_database()
@@ -285,7 +281,6 @@ def list_test_runs(limit=50):
 
   # Muutetaan tietokantarivit Python-sanakirjoiksi
   return [dict(row) for row in rows]
-
 
 def get_test_run(run_id):
   # Varmistetaan että tietokanta on olemassa

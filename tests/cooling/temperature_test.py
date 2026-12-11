@@ -1,3 +1,4 @@
+# Importit
 import json
 import math
 import platform
@@ -68,10 +69,12 @@ def run_temperature_test():
 
       # Käydään läpi kaikki ohjelman ilmoittamat sirut ja niiden anturit
       for chip_name, chip_data in data.items():
+        # Ohitetaan anturipiirit, joiden tiedot eivät ole odotetussa muodossa
         if not isinstance(chip_data, dict):
           continue
 
         for sensor_name, sensor_data in chip_data.items():
+          # Ohitetaan anturit, joiden mittaustiedot eivät ole sanakirjassa
           if not isinstance(sensor_data, dict):
             continue
 
@@ -177,6 +180,7 @@ def run_temperature_test():
     if critical_limit is not None:
       checked_limits += 1
 
+      # Kriittisen rajan ylitys kirjataan eikä samaa anturia käsitellä varoituksena
       if peak >= critical_limit:
         critical.append(sensor_id)
         continue
@@ -207,6 +211,7 @@ def run_temperature_test():
   }
 
   # Määritetään testin tila vakavimman havaitun tilanteen perusteella
+  # Kriittiset ylitykset ohittavat varoitukset ja muut alemmat tilat
   if critical:
     result["status"] = "FAIL"
     result["message"] = (

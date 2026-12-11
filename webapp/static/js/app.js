@@ -49,6 +49,7 @@ function getCheckBoxes() {
   );
 }
 
+// Näytetään muistitestin kierrosmäärä vain kun testi on valittu
 function updateMemoryLoopsVisibility() {
   const memoryTestSelected = getCheckBoxes().some(
     box => box.value === "memory_stress" && box.checked
@@ -57,6 +58,7 @@ function updateMemoryLoopsVisibility() {
   memoryLoopsOptions.hidden = !memoryTestSelected;
 }
 
+// Näytetään muistimäärän valinta vain muistitestin yhteydessä
 function updateMemorySizeVisibility() {
   const memoryTestSelected = getCheckBoxes().some(
     box => box.value === "memory_stress" && box.checked
@@ -65,6 +67,7 @@ function updateMemorySizeVisibility() {
   memorySizeOptions.hidden = !memoryTestSelected;
 }
 
+// Päivitetään valinnat kun testiruutua muutetaan
 getCheckBoxes().forEach(box => {
   box.addEventListener("change", updateMemoryLoopsVisibility);
 });
@@ -73,6 +76,7 @@ getCheckBoxes().forEach(box => {
   box.addEventListener("change", updateMemorySizeVisibility);
 });
 
+// Näytetään CPU-testin kesto vain kun CPU-testi on valittu
 function updateCpuDurationVisibility() {
   const cpuTestSelected = getCheckBoxes().some(
     box => box.value === "cpu_stress" && box.checked
@@ -81,6 +85,7 @@ function updateCpuDurationVisibility() {
   cpuDurationOptions.hidden = !cpuTestSelected;
 }
 
+// Näytetään GPU-testin kesto vain kun GPU-testi on valittu
 function updateGpuDurationVisibility() {
   const gpuTestSelected = getCheckBoxes().some(
     box => box.value === "gpu_stress" && box.checked
@@ -89,6 +94,7 @@ function updateGpuDurationVisibility() {
   gpuDurationOptions.hidden = !gpuTestSelected;
 }
 
+// Päivitetään testien kestoasetukset valinnan muuttuessa
 getCheckBoxes().forEach(box => {
   box.addEventListener("change", updateCpuDurationVisibility);
   box.addEventListener("change", updateGpuDurationVisibility);
@@ -159,12 +165,14 @@ function setRunning(running) {
 
 // Ajankohdat selkeästi suomalaiseen muotoon
 function formatHistoryDate(value) {
+  // Puuttuva aloitusaika näytetään tuntemattomana
   if (!value) {
     return "Tuntematon ajankohta";
   }
 
   const date = new Date(value);
 
+  // Jos päivämäärä ei ole kelvollinen, palautetaan alkuperäinen arvo
   if (Number.isNaN(date.getTime())) {
     return value;
   }
@@ -173,9 +181,11 @@ function formatHistoryDate(value) {
 }
 
 function createHistoryText(tagName, text, className = "") {
+  // Luodaan elementti ja asetetaan teksti tekstisisältönä
   const element = document.createElement(tagName);
   element.textContent = String(text ?? "");
 
+  // Lisätään luokka vain, jos se annettiin
   if (className) {
     element.className = className;
   }
@@ -185,6 +195,7 @@ function createHistoryText(tagName, text, className = "") {
 
 
 function createHistoryDetail(label, value) {
+  // Yksi historiatieto näytetään omalla rivillään
   const row = document.createElement("div");
   row.className = "history-detail-row";
 
@@ -201,14 +212,17 @@ function createHistoryDetail(label, value) {
 
 // Luodaan näkyvät testikerrat historiaan
 function renderHistoryList() {
+  // Tyhjennetään vanha lista ennen päivitettyjen testikertojen näyttämistä
   historyList.replaceChildren();
 
+  // Rajataan näytettävät testikerrat käyttäjän valitsemaan määrään
   const visibleRuns = historyRuns.slice(
     0,
     visibleHistoryCount
   );
 
   for (const run of visibleRuns) {
+    // Luodaan testikerralle oma tieto- ja toimintarivi
     const item = document.createElement("div");
     item.className = "history-item";
 
@@ -245,6 +259,7 @@ function renderHistoryList() {
       "history-status"
     );
 
+    // Tilaa käytetään myös tyylin valintaan
     status.dataset.status = run.status;
 
     const button = document.createElement("button");
@@ -257,6 +272,7 @@ function renderHistoryList() {
     reportButton.textContent = "Lataa PDF";
 
     reportButton.addEventListener("click", () => {
+      // Siirrytään testikerran PDF-raportin osoitteeseen
       window.location.href =
         `/api/history/${encodeURIComponent(run.run_id)}/report`;
     });
@@ -277,9 +293,11 @@ function renderHistoryList() {
         return;
       }
 
+      // Estetään toistuva poiston lähettäminen
       deleteButton.disabled = true;
 
       try {
+        // Poistetaan valittu testikerta palvelimelta
         const response = await fetch(
           `/api/history/${encodeURIComponent(run.run_id)}`,
           {
@@ -309,6 +327,7 @@ function renderHistoryList() {
         renderHistoryList();
 
       } catch (error) {
+        // Näytetään virhe ja sallitaan uusi yritys
         historyMessage.textContent = error.message;
         deleteButton.disabled = false;
       }
@@ -326,6 +345,7 @@ function renderHistoryList() {
 
     // Avataan tai suljetaan kyseisen testikerran tulokset
     button.addEventListener("click", async () => {
+      // Muutetaan testitulosten alueen näkyvyyttä
       const opening = detailsContainer.hidden;
 
       detailsContainer.hidden = !opening;
@@ -368,11 +388,13 @@ function renderHistoryList() {
 
 // Ladataan aiemmat testitulokset käyttöliittymään
 async function loadHistory() {
+  // Näytetään hakutila ja tyhjennetään vanhat tulokset
   historyMessage.textContent = "Haetaan testihistoriaa...";
   historyList.replaceChildren();
   historyLoadMoreButton.hidden = true;
 
   try {
+    // Haetaan testikerrat palvelimelta välimuistia käyttämättä
     const response = await fetch("/api/history", { cache: "no-store" });
     const data = await response.json();
 
@@ -391,6 +413,7 @@ async function loadHistory() {
     visibleHistoryCount = HISTORY_PAGE_SIZE;
 
     if (historyRuns.length === 0) {
+      // Ilmoitetaan jos historia on tyhjä
       historyMessage.textContent =
         "Aikaisempia diagnostiikkakertoja ei vielä ole.";
       return;
@@ -402,12 +425,14 @@ async function loadHistory() {
     renderHistoryList();
 
   } catch (error) {
+    // Näytetään virhe historiatietojen hakemisessa
     historyMessage.textContent = error.message;
   }
 }
 
 // Ladataan testikerran tarkemmat tiedot
 async function loadHistoryDetails(runId, detailsContent) {
+  // Tyhjennetään edelliset tiedot ja näytetään latausviesti
   detailsContent.replaceChildren();
 
   detailsContent.appendChild(
@@ -461,6 +486,7 @@ async function loadHistoryDetails(runId, detailsContent) {
     );
 
     if (run.diagnosis) {
+      // Luodaan diagnoosille oma osio, jos tallennettu diagnoosi löytyy
       const diagnosis = run.diagnosis
 
       const section = document.createElement("section")
@@ -486,6 +512,7 @@ async function loadHistoryDetails(runId, detailsContent) {
       )
 
       for (const finding of diagnosis.findings || []) {
+        // Jokainen löydös näytetään omana korttinaan
         const card = document.createElement("div")
         card.className = "diagnosis-finding"
 
@@ -563,6 +590,7 @@ async function loadHistoryDetails(runId, detailsContent) {
     }
 
   } catch (error) {
+    // Tyhjennetään sisältö ja näytetään haun virhe
     detailsContent.replaceChildren();
 
     detailsContent.appendChild(
@@ -579,6 +607,7 @@ refreshHistoryButton.addEventListener(
 
 // Nappi näyttämään lisää testihistoriaa
 historyLoadMoreButton.addEventListener("click", () => {
+  // Kasvatetaan näkyvien testikertojen määrää yhdellä sivulla
   visibleHistoryCount += HISTORY_PAGE_SIZE;
   renderHistoryList();
 });
@@ -592,9 +621,11 @@ function updateSmartVisibility() {
 
 // Haetaan valittavissa olevat levyt
 async function loadSmartDisks() {
+  // Estetään valinta siksi aikaa kun levyjä haetaan
   smartDevice.disabled = true
   smartDevice.replaceChildren()
 
+  // Näytetään valitsimessa latausviesti
   const placeholder = document.createElement("option")
   placeholder.value = ""
   placeholder.textContent = "Haetaan tallennuslevyjä..."
@@ -602,6 +633,7 @@ async function loadSmartDisks() {
   smartDevice.appendChild(placeholder)
 
   try {
+    // Haetaan palvelimelta SMART-testiin sallitut levyt
     const response = await fetch("/api/disks")
     const data = await response.json()
 
@@ -613,6 +645,7 @@ async function loadSmartDisks() {
 
     smartDevice.replaceChildren();
 
+    // Lisätään valitsimeen tyhjä aloitusvaihtoehto
     const firstOption = document.createElement("option")
     firstOption.value = ""
     firstOption.textContent = "Valitse levy"
@@ -620,6 +653,7 @@ async function loadSmartDisks() {
     smartDevice.appendChild(firstOption)
 
     if (data.disks.length > 0) {
+      // Sallitaan kaikkien löydettyjen levyjen valinta yhdellä kertaa
       const allOption = document.createElement("option")
       allOption.value = "__all__"
       allOption.textContent = "Kaikki valittavissa olevat levyt"
@@ -627,6 +661,7 @@ async function loadSmartDisks() {
       smartDevice.appendChild(allOption)
     }
 
+    // Lisätään jokainen levy valittavaksi
     for (const disk of data.disks) {
       const option = document.createElement("option")
 
@@ -649,20 +684,23 @@ async function loadSmartDisks() {
       : "Valittavia tallennuslevyjä ei löytynyt."
     
   } catch (error) {
+    // Näytetään levyjen hakuvirhe valitsimen vieressä
     smartDeviceMessage.textContent = error.message;
   }
 }
 
 // Käynnistetään valitut testit Flaskin kautta
 async function startTests() {
+  // Haetaan valitut testit ennen asetusten tarkistamista
   const selected = getSelectedTests();
 
+  // Testiajoa ei voi aloittaa ilman valittuja testejä
   if (selected.length === 0) {
     message.textContent = "Valitse vähintään yksi testi.";
     return;
   }
 
-  // smart-testi vaatii valitun levyn
+  // SMART-testi vaatii valitun levyn
   if (selected.includes("smart") && !smartDevice.value) {
     message.textContent = "Valitse ensin tarkistettava levy.";
     return;
@@ -707,7 +745,7 @@ async function startTests() {
     }
   }
 
-    // Tarkistetaan CPU-testin kesto
+  // Tarkistetaan CPU-testin kesto
   const cpuDurationValue = Number(cpuDuration.value);
 
   if (
@@ -754,6 +792,7 @@ async function startTests() {
   delete savedFileText.dataset.runId;
 
   try {
+    // Lähetetään valitut testit ja niiden asetukset Flask-palvelimelle
     const response = await fetch("/api/start", {
       method: "POST",
       headers: {
@@ -779,6 +818,7 @@ async function startTests() {
 
     const data = await response.json();
 
+    // Palvelimen palauttama virhe näytetään käyttöliittymässä
     if (!response.ok) {
       throw new Error(
         data.error || "Testien käynnistys epäonnistui."
@@ -788,6 +828,7 @@ async function startTests() {
     message.textContent = data.message;
 
   } catch (error) {
+    // Näytetään yhteys- tai käynnistysvirhe
     message.textContent = error.message;
   }
 
@@ -796,10 +837,12 @@ async function startTests() {
 
 // Näytetään yksittäisten testien eteneminen
 function renderTestProgress(data) {
+  // Päivitetään eteneminen rakentamalla testirivit uudelleen
   testProgress.replaceChildren();
 
   // Käydään valitut testit läpi suoritusjärjestyksessä
   data.selected_tests.forEach((testId, index) => {
+    // Lisätään testin nimi ja sen tämänhetkinen tila
     const row = document.createElement("div");
     row.className = "progress-item";
 
@@ -811,6 +854,7 @@ function renderTestProgress(data) {
 
     // Testimoottori palauttaa tulokset samassa järjestyksessä
     // kuin testit suoritetaan
+    // Valitaan riville valmis, käynnissä, odottava tai ohitettu tila
     if (index < data.completed) {
       const result = data.results[index];
 
@@ -838,6 +882,7 @@ function renderTestProgress(data) {
 
 // Näytetään diagnoosi testihistoriassa
 function appendDiagnosisList(container, title, items) {
+  // Tyhjää syy- tai suosituslistaa ei näytetä
   if (!Array.isArray(items) || items.length === 0) {
     return;
   }
@@ -848,6 +893,7 @@ function appendDiagnosisList(container, title, items) {
 
   const list = document.createElement("ul")
 
+  // Lisätään jokainen syy tai suositus listan omaksi riviksi
   for (const item of items) {
     list.appendChild(
       createHistoryText("li", item)
@@ -859,19 +905,23 @@ function appendDiagnosisList(container, title, items) {
 
 // Näytetään valmiiden testien tulokset
 function renderResults(results) {
+  // Tyhjennetään edellisen kyselyn tulokset
   resultsContainer.replaceChildren();
 
+  // Näytetään viesti, jos yhtään tulosta ei ole vielä saatavilla
   if (results.length === 0) {
     resultsContainer.textContent = "Ei vielä tuloksia.";
     return;
   }
 
   for (const result of results) {
+    // Luodaan tulokselle oma kortti
     const item = document.createElement("div");
     item.className = "result";
 
     if (["PASS", "WARNING", "FAIL", "UNKNOWN"]
       .includes(result.status)) {
+      // Tunnettu tulostila lisätään luokaksi kortin värittämistä varten
       item.classList.add(result.status);
     }
 
@@ -890,6 +940,7 @@ function renderResults(results) {
 // Haetaan testien tila Flask-palvelimelta
 async function updateStatus() {
   try {
+    // Haetaan viimeisin testiajon tilanne palvelimelta
     const response = await fetch("/api/status", {
       cache: "no-store"
     });
@@ -900,6 +951,7 @@ async function updateStatus() {
 
     const data = await response.json();
 
+    // Päivitetään historia kerran, kun testiajo valmistuu
     if (
       data.status === "finished"
       && data.run_id
@@ -927,6 +979,7 @@ async function updateStatus() {
     
     // Näytetään muistitestin oma eteneminen
     if (data.current_test === "memory_stress" && data.current_progress) {
+      // Muistitesti palauttaa erillisen etenemisen testikierroksista
       const progress = data.current_progress
 
       currentTestText.textContent = "RAM-muistitesti käynnissä"
@@ -953,12 +1006,14 @@ async function updateStatus() {
       }
 
     } else if (data.status === "finished") {
+      // Tyhjennetään aktiivisen testin nimi, kun kaikki on valmista
       statusText.textContent =
         "Kaikki valitut testit on suoritettu.";
 
       currentTestText.textContent = "";
 
     } else if (data.status === "error") {
+      // Näytetään palvelimen ilmoittama virhe
       statusText.textContent =
         "Testiajon suoritus epäonnistui.";
 
@@ -974,10 +1029,12 @@ async function updateStatus() {
     // Näytetään valmiin testiajon PDF-raportin latauspainike
     if (data.status === "finished" && data.run_id) {
       if (savedFileText.dataset.runId !== data.run_id) {
+        // Lisätään raporttipainike vain uudelle testiajolle
         savedFileText.replaceChildren();
         savedFileText.dataset.runId = data.run_id;
 
         if (data.database_saved) {
+          // Tietokantaan tallennetusta ajosta voi ladata PDF-raportin
           const reportButton = document.createElement("button");
           reportButton.type = "button";
           reportButton.textContent = "Lataa PDF-raportti";
@@ -990,6 +1047,7 @@ async function updateStatus() {
           savedFileText.appendChild(reportButton);
 
         } else {
+          // Ilmoitetaan jos testiajoa ei tallennettu raportointia varten
           savedFileText.textContent =
             "PDF-raporttia ei voida muodostaa, koska testikertaa "
             + "ei tallennettu tietokantaan.";
@@ -997,6 +1055,7 @@ async function updateStatus() {
       }
 
     } else if (data.saved_file) {
+      // Vanhoissa tallennuksissa näytetään tiedostopolku
       savedFileText.textContent =
         "Tulokset tallennettu: " + data.saved_file;
     }
@@ -1009,6 +1068,7 @@ async function updateStatus() {
     renderResults(data.results);
 
   } catch (error) {
+    // Näytetään virhe jos palvelimen tilaa ei saada haettua
     statusText.textContent =
       "Yhteyttä Flask-palvelimeen ei saatu.";
 
@@ -1033,9 +1093,11 @@ smartCheckbox.addEventListener(
 // Haetaan tietokoneen laitteistotiedot
 
 async function loadHardwareInfo() {
+  // Haetaan sivulta kohta, johon laitteiston tiedot lisätään
   const hardwareInfo = document.getElementById("hardware-info");
 
   try {
+    // Haetaan laitteistotiedot palvelimelta välimuistia käyttämättä
     const response = await fetch("/api/hardware", { cache: "no-store" });
     const data = await response.json();
 
@@ -1131,11 +1193,12 @@ async function loadHardwareInfo() {
     }
 
   } catch (error) {
+    // Näytetään virhe jos laitteistotietojen haku ei onnistu
     hardwareInfo.textContent = error.message;
   }
 }
 
-// haetaan tiedot
+// Haetaan laitteiston ja SMART-levyjen tiedot sivun avautuessa
 loadHardwareInfo()
 updateSmartVisibility();
 loadSmartDisks();

@@ -1,3 +1,4 @@
+# Importit
 import os
 import platform
 import re
@@ -12,10 +13,12 @@ from pathlib import Path
 
 # GPU-muistin virhetestaus Vulkan-rajapinnalla
 def run_gpu_memory_test():
+  # Testin asetukset
   test_duration_seconds = 360
   startup_timeout_seconds = 40
   shutdown_timeout_seconds = 15
 
+  # Testitulokset aloitetaan UNKNOWN-tilasta
   result = {
     "status": "UNKNOWN",
     "message": "",
@@ -72,11 +75,14 @@ def run_gpu_memory_test():
 
   process = None
   reader_thread = None
+  # Säilytetään ohjelman tuloste riveittäin lukemisen aikana
   output_lines = []
 
+  # Aikoja käytetään käynnistyksen ja testin keston seurantaan
   started = time.monotonic()
   test_started = None
 
+  # Talletetaan valittu laite ja testituloksen tarkistustiedot
   selected_device = None
   selected_index = None
   available_devices = []
@@ -111,6 +117,7 @@ def run_gpu_memory_test():
     # Luetaan tulostetta jatkuvasti, ettei tulostepuskuri täyty
     def read_output():
       try:
+        # Luetaan tulostetta sitä mukaa kun ohjelma sitä kirjoittaa
         for line in process.stdout:
           output_lines.append(line)
 
@@ -160,6 +167,7 @@ def run_gpu_memory_test():
           )
         ]
 
+        # Valitaan ensimmäinen GPU, joka ei ole ohjelmistopohjainen
         if hardware_devices:
           selected_index = hardware_devices[0][0]
 
@@ -201,6 +209,7 @@ def run_gpu_memory_test():
       )
 
       if selected_match and test_started is None:
+        # Tallennetaan testin aloitusaika ja Vulkanin valitsema laite
         test_started = time.monotonic()
 
         selected_index = selected_match.group(1)
@@ -219,6 +228,7 @@ def run_gpu_memory_test():
         output,
         re.IGNORECASE
       ):
+        # Muistivirheestä saadaan tieto jo ennen testin suunniteltua loppua
         error_detected = True
         break
 
@@ -226,6 +236,7 @@ def run_gpu_memory_test():
       if test_started is not None:
         elapsed = current_time - test_started
 
+        # Lopetetaan seuranta kun testiaika on täynnä
         if elapsed >= test_duration_seconds:
           planned_duration_completed = True
           break
@@ -277,6 +288,7 @@ def run_gpu_memory_test():
 
     output = "".join(output_lines)
 
+    # Etsitään tulosteesta muistivirhe, hyväksytty tulos ja Vulkan-virheet
     error_detected = bool(
       re.search(
         r"Error found\.",
@@ -311,6 +323,7 @@ def run_gpu_memory_test():
       else round(time.monotonic() - started, 2)
     )
 
+    # Tallennetaan testin kesto, laite, tulos ja lyhennetty tuloste
     result["details"].update({
       "duration_seconds": duration,
       "planned_duration_completed": planned_duration_completed,
@@ -389,6 +402,7 @@ def run_gpu_memory_test():
       )
 
   except KeyboardInterrupt:
+    # Pysäytetään testi, jos käyttäjä keskeyttää sen
     if process is not None:
       try:
         os.killpg(process.pid, signal.SIGKILL)
@@ -400,12 +414,14 @@ def run_gpu_memory_test():
     raise
 
   except (OSError, subprocess.SubprocessError, ValueError) as error:
+    # Käynnistys- tai suoritusvirhe palautetaan UNKNOWN-tilana
     result["status"] = "UNKNOWN"
     result["message"] = (
       f"GPU-muistitestin suorittaminen epäonnistui: {error}"
     )
 
   finally:
+    # Varmistetaan että prosessi ja tulosteen lukija suljetaan
     if process is not None:
       if process.poll() is None:
         try:
@@ -425,8 +441,10 @@ def run_gpu_memory_test():
 
 # Normalisoidaan PCI-laitetunnus eri työkalujen tulosteita varten
 def normalize_pci_bus_id(value):
+  # Muutetaan tunniste pienaakkosiksi ja erotellaan sen osat
   parts = value.strip().lower().split(":")
 
+  # Jos tunniste ei ole odotetussa muodossa, palautetaan normalisoitu teksti
   if len(parts) != 3:
     return value.strip().lower()
 
@@ -436,6 +454,7 @@ def normalize_pci_bus_id(value):
 
 # Luetaan GPU-lämpötilat Linuxin hwmon-rajapinnasta
 def read_gpu_temperatures():
+  # Kerätään anturilukemat, lukuvirheet ja tunnistetut GPU-kortit erikseen
   readings = {}
   errors = []
   gpu_cards = {}
@@ -443,6 +462,7 @@ def read_gpu_temperatures():
   drm_root = Path("/sys/class/drm")
   hwmon_root = Path("/sys/class/hwmon")
 
+  # Jos DRM-laitteita ei löydy, GPU-lämpötiloja ei voida lukea
   if not drm_root.exists():
     return readings, errors
 
@@ -450,6 +470,7 @@ def read_gpu_temperatures():
   for card_path in sorted(
     drm_root.glob("card[0-9]*")
   ):
+    # Ohitetaan nimet, jotka eivät ole varsinaisia grafiikkakortteja
     if not re.fullmatch(r"card\d+", card_path.name):
       continue
 
@@ -486,6 +507,7 @@ def read_gpu_temperatures():
       "pci_id": gpu_device.name
     }
 
+    # Etsitään hwmon-hakemistot sekä suoraan GPU:lta että järjestelmän listasta
     hwmon_dirs = set()
 
     # Etsitään GPU:n omat hwmon-hakemistot
@@ -552,6 +574,7 @@ def read_gpu_temperatures():
           )
 
         except (OSError, ValueError) as error:
+          # Tallennetaan lukemisvirhe ja jatketaan seuraavaan anturiin
           errors.append(
             f"{card_path.name}/{input_path.name}: {error}"
           )
@@ -629,6 +652,7 @@ def read_gpu_temperatures():
     )
   }
 
+  # Käytetään nvidia-smi:tä varalähteenä, jos NVIDIA-kortilta ei saatu hwmon-lukemia
   if nvidia_cards:
     nvidia_smi = shutil.which("nvidia-smi")
 
@@ -650,6 +674,7 @@ def read_gpu_temperatures():
           for row in csv.reader(
             completed.stdout.splitlines()
           ):
+            # Ohitetaan puutteelliset rivit
             if len(row) < 3:
               continue
 
@@ -669,6 +694,7 @@ def read_gpu_temperatures():
             if matching_card is None:
               continue
 
+            # Lämpötila-arvo voi olla tyhjä tai virheellisessä muodossa
             try:
               temperature = float(row[2].strip())
 
@@ -714,15 +740,18 @@ def monitor_gpu_temperatures(
   errors,
   started
 ):
+  # Luetaan lämpötiloja säännöllisesti, kunnes testi pyytää seurantaa päättymään
   while not stop_event.is_set():
     try:
       readings, current_errors = read_gpu_temperatures()
 
+      # Lisätään vain uudet virheet, ettei sama virhe toistu listassa
       for error in current_errors:
         if error not in errors:
           errors.append(error)
 
       if readings:
+        # Tallennetaan näyte ja sen kulunut aika testin alusta
         samples.append({
           "elapsed_seconds": round(
             time.monotonic() - started, 2
@@ -742,6 +771,7 @@ def monitor_gpu_temperatures(
 def summarize_gpu_temperature_samples(samples):
   summaries = {}
 
+  # Kootaan eri näytteistä jokaisen anturin tiedot
   for sample in samples:
     sensor_data = sample.get("sensors", {})
 
@@ -755,6 +785,7 @@ def summarize_gpu_temperature_samples(samples):
         continue
 
       if sensor_id not in summaries:
+        # Alustetaan anturin ensimmäinen lämpötilayhteenveto
         summaries[sensor_id] = {
           "card": reading.get("card"),
           "driver": reading.get("driver"),
@@ -772,6 +803,7 @@ def summarize_gpu_temperature_samples(samples):
         }
 
       else:
+        # Päivitetään minimi, maksimi, viimeisin arvo ja keskiarvon laskuri
         item = summaries[sensor_id]
 
         item["min_c"] = min(item["min_c"], value)
@@ -780,6 +812,7 @@ def summarize_gpu_temperature_samples(samples):
         item["sum_c"] += value
         item["samples"] += 1
 
+  # Lasketaan keskiarvo ja siistitään väliaikainen summa pois
   for item in summaries.values():
     item["average_c"] = round(
       item["sum_c"] / item["samples"],
@@ -795,8 +828,10 @@ def summarize_gpu_temperature_samples(samples):
   return summaries
 
 def combine_gpu_test_results(result):
+  # Haetaan testituloksen lisätiedot ennen testien yhdistämistä
   details = result.get("details")
 
+  # Jos lisätietoja tai muistitestin tulosta ei ole, alkuperäinen tulos säilytetään
   if not isinstance(details, dict):
     return result
 
@@ -847,7 +882,7 @@ def combine_gpu_test_results(result):
   return result
 
 def run_gpu_stress_test(duration_seconds=300):
-  # Tulokset
+  # Alustetaan GPU-testin tulokset UNKNOWN-tilaan
   result = {
     "test_id": "gpu_stress",
     "test_name": "GPU Stress Test (glmark2)",
@@ -856,12 +891,12 @@ def run_gpu_stress_test(duration_seconds=300):
     "details": {}
   }
 
-  # Tarkistetaan ollaanko linuxissa
+  # GPU-testi vaatii Linuxin
   if platform.system() != "Linux":
     result["message"] = "GPU-testi vaatii Linuxin"
     return result
 
-  # Tarkistetaanko onko graafista työpöytäistuntoa
+  # Selvitetään käytössä oleva graafinen työpöytäistunto
   session_type = os.environ.get(
     "XDG_SESSION_TYPE", ""
   ).lower()
@@ -872,7 +907,7 @@ def run_gpu_stress_test(duration_seconds=300):
     elif os.environ.get("DISPLAY"):
       session_type = "x11"
 
-  # Valitaa työpöytäistunnolle sopiva glmark2
+  # Valitaan istunnolle sopiva glmark2-ohjelma
   if session_type == "wayland":
     candidates = [
       "glmark2-wayland",
@@ -887,12 +922,14 @@ def run_gpu_stress_test(duration_seconds=300):
 
   glmark2 = None
 
+  # Etsitään ensimmäinen asennettu testiohjelma
   for candidate in candidates:
     glmark2 = shutil.which(candidate)
     if glmark2 is not None:
       break
 
   if glmark2 is None:
+    # Ilmoitetaan puuttuvasta ohjelmasta ja suoritetaan silti GPU-muistitesti
     result["message"] = (
       "Graafiselle istunnolle sopivaa "
       "glmark2-ohjelmaa ei löytynyt"
@@ -904,6 +941,7 @@ def run_gpu_stress_test(duration_seconds=300):
 
   # Varmistetaan yhteys graafiseen näyttöpalvelimeen
   if session_type == "wayland":
+    # Wayland-istunto tarvitsee WAYLAND_DISPLAY-arvon
     if not os.environ.get("WAYLAND_DISPLAY"):
       result["message"] = (
         "Wayland-näyttöyhteyttä ei ole saatavilla"
@@ -912,6 +950,7 @@ def run_gpu_stress_test(duration_seconds=300):
             run_gpu_memory_test()
       )
       return combine_gpu_test_results(result)
+  # Muut graafiset istunnot tarvitsevat X11 DISPLAY-arvon
   elif not os.environ.get("DISPLAY"):
     result["message"] = (
       "X11-näyttöyhteyttä ei ole saatavilla"
@@ -922,6 +961,7 @@ def run_gpu_stress_test(duration_seconds=300):
     return combine_gpu_test_results(result)
 
   # Suoritetaan glmark2 testisarjaa jatkuvasti rajatun ajan
+  # Asetetaan testin ikkunan koko ja pysäytyksen odotusaika
   window_size = "800x600"
   stress_duration_seconds = duration_seconds
   shutdown_grace_seconds = 10
@@ -932,6 +972,7 @@ def run_gpu_stress_test(duration_seconds=300):
     "--run-forever"
   ]
 
+  # Alustetaan testin mittaustiedot
   result["details"] = {
     "tool": glmark2,
     "session_type": session_type,
@@ -953,13 +994,13 @@ def run_gpu_stress_test(duration_seconds=300):
   planned_duration_completed = False
   stop_signal = None
 
-  # GPU-lämpötilaseurannan muuttujat
+  # GPU-lämpötilaseurannan käynnistysarvot
   temperature_stop = threading.Event()
   temperature_samples = []
   temperature_errors = []
   temperature_monitor = None
 
-  # Seurataan käyttäjän keskeytystä
+  # Merkitään, keskeyttikö käyttäjä testin
   user_interrupted = False
 
   try:
@@ -1034,6 +1075,7 @@ def run_gpu_stress_test(duration_seconds=300):
 
           stdout, stderr = process.communicate()
 
+    # Lasketaan testin kesto ja yhdistetään ohjelman tulosteet
     elapsed = round(
       time.monotonic()- started, 2
     )
@@ -1061,6 +1103,7 @@ def run_gpu_stress_test(duration_seconds=300):
       re.IGNORECASE
     )
 
+    # Poimitaan löydetyt tulokset tai jätetään arvo tyhjäksi
     score = (
       int(score_matches[-1])
       if score_matches else None
@@ -1088,6 +1131,7 @@ def run_gpu_stress_test(duration_seconds=300):
     })
 
     # ohjelmistorenderöinti ei testaa GPUn laitteistokiihdytystä luotettavasti
+    # Tällöin testiä ei voi pitää oikeana GPU-laitteistotestinä
     software_renderers = (
       "llvmpipe",
       "lavapipe",
@@ -1106,6 +1150,7 @@ def run_gpu_stress_test(duration_seconds=300):
       )
     )
 
+    # Testituloksen tila riippuu testin kestosta, lopetustavasta ja renderöijästä
     if not planned_duration_completed:
       result["status"] = "WARNING"
       result["message"] = (
@@ -1146,6 +1191,7 @@ def run_gpu_stress_test(duration_seconds=300):
 
   except subprocess.TimeoutExpired:
     # Keskeytetään jos testiin menee liian pitkään
+    # Pysäytetään testi ja tallennetaan siihen mennessä saatu tuloste
     if process is not None:
       try:
         os.killpg(process.pid, signal.SIGKILL)
@@ -1168,6 +1214,7 @@ def run_gpu_stress_test(duration_seconds=300):
     )
 
   except OSError as error:
+    # Käynnistysvirhe palautetaan UNKNOWN-tilana
     result["status"] = "UNKNOWN"
     result["message"] = (
       f"GPU-testin käynnistäminen epäonnistui: {error}"
@@ -1198,6 +1245,7 @@ def run_gpu_stress_test(duration_seconds=300):
       # Pysäytetään GPU-lämpötilojen seuranta
       temperature_stop.set()
 
+      # Odotetaan seurantasäikeen päättymistä
       if temperature_monitor is not None:
         temperature_monitor.join(timeout=5)
 

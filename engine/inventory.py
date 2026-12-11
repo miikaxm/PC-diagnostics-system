@@ -86,6 +86,7 @@ def get_cpu_info():
   except Exception:
     logical_threads = None
 
+  # Palautetaan cpu:n tiedot
   return {
     "model": processor.get("brand_raw"),
     "manufacturer": processor.get("vendor_id_raw"),
@@ -102,6 +103,7 @@ def get_memory_info():
   except Exception:
     total_gb = None
 
+  # Palautetaan RAM tiedot
   return {
     "total_gb": total_gb,
     "modules": []

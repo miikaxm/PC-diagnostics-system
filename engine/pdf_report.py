@@ -3,6 +3,7 @@ from datetime import datetime
 from io import BytesIO
 from xml.sax.saxutils import escape
 
+# ReportLab-kirjaston värit, sivuasetukset ja tekstisuunnittelut
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_CENTER
 from reportlab.lib.pagesizes import A4
@@ -20,6 +21,7 @@ from reportlab.platypus import (
 )
 
 # Raportin värit
+# Vakioväreillä varmistetaan yhtenäinen ulkoasu kaikilla raporttisivuilla
 PRIMARY = colors.HexColor("#1E3A5F")
 SECONDARY = colors.HexColor("#334155")
 LIGHT_BG = colors.HexColor("#F1F5F9")
@@ -147,17 +149,19 @@ DETAIL_LABELS = {
 
 
 def format_value(value, max_length=500):
-    """Muuttaa arvon turvalliseksi PDF-tekstiksi."""
-
+    # Muutetaan puuttuva arvo selkeäksi tekstiin, jota käyttäjä ymmärtää
     if value is None:
         text = "Ei tietoa"
 
+    # Totuusarvo näytetään suomen kielellä eikä teknisenä True/False-arvona
     elif isinstance(value, bool):
         text = "Kyllä" if value else "Ei"
 
+    # Yksiulotteiset tietorakenteet yhdistetään pilkuilla luettavaan tekstiksi
     elif isinstance(value, (list, tuple)):
         text = ", ".join(str(item) for item in value)
 
+    # Sanakirjat muutetaan avain-arvo-pareiksi PDF-tiedostoa varten
     elif isinstance(value, dict):
         text = ", ".join(
             f"{key}: {item}"
@@ -167,9 +171,11 @@ def format_value(value, max_length=500):
     else:
         text = str(value)
 
+    # Rajoitetaan hyvin pitkät arvot, jotta yksittäinen rivi ei leviä sivulta
     if len(text) > max_length:
         text = text[:max_length] + "..."
 
+    # XML-erikoismerkit pakotetaan turvalliseen muotoon ennen ReportLab-muotoilua
     return "<br/>".join(
         escape(line)
         for line in text.splitlines()
@@ -177,27 +183,29 @@ def format_value(value, max_length=500):
 
 
 def format_timestamp(value):
-    """Muuttaa aikaleiman suomalaiseen muotoon."""
-
+    # Ilman aikaleimaa näytetään selkeä ei tiedossa -teksti
     if not value:
         return "Ei tiedossa"
 
     try:
+        # ISO-muotoinen aikaleima muunnetaan Pythonin datetime-olioksi
         timestamp = datetime.fromisoformat(
             str(value).replace("Z", "+00:00")
         )
 
+        # Aika muutetaan paikalliseen aikavyöhykkeeseen ennen näyttämistä
         timestamp = timestamp.astimezone()
 
+        # Näytetään päivämäärä, tunti, minuutti ja sekunti suomalaisessa muodossa
         return timestamp.strftime("%d.%m.%Y %H:%M:%S")
 
     except (TypeError, ValueError):
+        # Virheellisen tai tuntemattoman aikaleiman alkuperäinen arvo säilytetään
         return str(value)
 
 
 def get_status_color(status):
-    """Palauttaa testin tilaa vastaavan värin."""
-
+    # Tuntematon tilanne käyttää harmaata väriä turvallisena oletuksena
     return STATUS_COLORS.get(
         str(status or "UNKNOWN").upper(),
         STATUS_COLORS["UNKNOWN"]
@@ -205,8 +213,7 @@ def get_status_color(status):
 
 
 def get_overall_status(test_run):
-    """Selvittää testiajon lopputuloksen."""
-
+    # Testiajon oma tila ohittaa yksittäisten testien tilat, jos se on saatavilla
     status = test_run.get("status")
 
     if status:
@@ -214,9 +221,11 @@ def get_overall_status(test_run):
 
     results = test_run.get("results", [])
 
+    # Ilman testituloksia lopputulos on tuntematon
     if not results:
         return "UNKNOWN"
 
+    # Kerätään kaikki tila-arvot yhdeksi joukkoon, jossa toistoarvot poistuvat
     statuses = {
         str(result.get("status", "UNKNOWN")).upper()
         for result in results
@@ -238,11 +247,11 @@ def get_overall_status(test_run):
 
 
 def status_paragraph(status, style):
-    """Luo värillisen tilatekstin."""
-
+    # Normalisoidaan tila ennen värin ja tekstin muodostamista
     status = str(status or "UNKNOWN").upper()
     color = get_status_color(status)
 
+    # Tilateksti korostetaan lihavoiduksi ja tilaa vastaavalla värillä
     return Paragraph(
         f'<font color="{color}"><b>{escape(status)}</b></font>',
         style
@@ -250,10 +259,10 @@ def status_paragraph(status, style):
 
 
 def create_styles():
-    """Luo PDF-raportin tekstityylit."""
-
+    # Käytetään ReportLab:n perustyyliä lähtökohtana kaikille PDF-teksteille
     styles = getSampleStyleSheet()
 
+    # Raportin pääotsikko asetetaan keskelle ja tummalla päävärillä
     styles.add(ParagraphStyle(
         name="report_title",
         parent=styles["Title"],
@@ -341,17 +350,18 @@ def create_styles():
 
 
 def add_info_table(story, rows, styles):
-    """Lisää selkeän tieto-arvo-taulukon."""
-
+    # Tyhjä tietotaulukko ohitetaan, jotta raporttiin ei lisätä ylimääräisiä tyhjiä osioita
     if not rows:
         return
 
+    # Taulukon ensimmäiselle riville lisätään tieto- ja arvosarakkeiden otsikot
     table_data = [[
         Paragraph("Tieto", styles["table_header"]),
         Paragraph("Arvo", styles["table_header"])
     ]]
 
     for label, value in rows:
+        # Muotoillaan sekä avain että arvo erillisinä kappaleina
         table_data.append([
             Paragraph(format_value(label), styles["table_cell"]),
             Paragraph(format_value(value), styles["table_cell"])
@@ -382,26 +392,29 @@ def add_info_table(story, rows, styles):
 
 
 def component_list(items, preferred_keys=("model", "name")):
-    """Muodostaa laitekomponenteista luettavan listan."""
-
+    # Puuttuva komponenttilista näytetään selkeällä ei tietoja -tekstillä
     if not items:
         return "Ei tietoja"
 
+    # Jos arvo ei ole odotettu lista, muutetaan se turvalliseksi tekstiksi
     if not isinstance(items, list):
         return format_value(items)
 
     values = []
 
+    # Käydään jokainen komponentti läpi yksitellen
     for item in items:
         if isinstance(item, dict):
             parts = []
 
+            # Etsitään ensisijaiset nimi- tai mallitiedot määritettyjen avainten järjestyksessä
             for key in preferred_keys:
                 value = item.get(key)
 
                 if value:
                     parts.append(str(value))
 
+            # Tallennuslaitteen koko lisätään mallin perään, jos se on saatavilla
             if item.get("size_gb") is not None:
                 parts.append(
                     f'{item["size_gb"]} GB'
@@ -421,8 +434,7 @@ def component_list(items, preferred_keys=("model", "name")):
 
 
 def build_hardware_sections(test_run):
-    """Ryhmittelee laitteistotiedot raporttia varten."""
-
+    # Haetaan laitteistodata testiajon sisästä, ja puuttuva arvo muutetaan tyhjäksi
     hardware = test_run.get("hardware") or {}
 
     basic = hardware.get("basic") or {}
@@ -433,6 +445,7 @@ def build_hardware_sections(test_run):
     bios = hardware.get("bios") or {}
     battery = hardware.get("battery") or {}
 
+    # Varmistetaan jokaisen laitteistoryhmän tyyppi ennen avainten lukemista
     if not isinstance(basic, dict):
         basic = {}
 
@@ -457,6 +470,7 @@ def build_hardware_sections(test_run):
     physical_cores = cpu.get("physical_cores")
     logical_threads = cpu.get("logical_threads")
 
+    # Muodostetaan prosessoriytimet luettavaan tekstiin, jos tiedot ovat saatavilla
     if physical_cores is not None or logical_threads is not None:
         cpu_cores = (
             f"Fyysiset ytimet: {physical_cores or '-'}, "
@@ -467,6 +481,7 @@ def build_hardware_sections(test_run):
 
     total_memory = memory.get("total_gb")
 
+    # RAM-muistin määrä näytetään kahden desimaalin tarkkuudella
     if isinstance(total_memory, (int, float)):
         memory_text = f"{total_memory:.2f} GB"
     else:
@@ -475,6 +490,7 @@ def build_hardware_sections(test_run):
     manufacturer = computer.get("manufacturer")
     computer_model = computer.get("model")
 
+    # Yhdistetään tietokoneen valmistaja ja malli, jos molemmat tunnetaan
     if manufacturer and computer_model:
         computer_name = f"{manufacturer} {computer_model}"
     else:
@@ -489,6 +505,7 @@ def build_hardware_sections(test_run):
         if value
     ) or "Ei tietoja"
 
+    # BIOS:n valmistaja ja versio yhdistetään samalle tekstiriville
     bios_text = " ".join(
         str(value)
         for value in (
@@ -498,9 +515,11 @@ def build_hardware_sections(test_run):
         if value
     ) or "Ei tietoja"
 
+    # Akku näytetään vain, kun havaintotieto on varmistunut
     if battery.get("detected") is True:
         battery_parts = []
 
+        # Lisätään varaustaso vain, kun se on mitattu
         if battery.get("percent") is not None:
             battery_parts.append(
                 f'Varaus {battery["percent"]} %'
@@ -586,8 +605,7 @@ def build_hardware_sections(test_run):
 
 
 def add_hardware_info(story, test_run, styles):
-    """Lisää laitteistotiedot raporttiin."""
-
+    # Lisätään laitteistotietojen otsikko raportin sivuille
     story.append(
         Paragraph("Laitteistotiedot", styles["section"])
     )
@@ -625,11 +643,11 @@ def add_hardware_info(story, test_run, styles):
 
 
 def get_test_display_name(result):
-    """Palauttaa testille selkokielisen nimen."""
-
+    # Haetaan testitunniste ja lisätiedot selkokielisen nimen muodostamista varten
     test_id = result.get("test_id")
     details = result.get("details") or {}
 
+    # SMART-testiin lisätään levyn nimi, jos testituloksesta löytyy laitetunniste
     if test_id == "smart":
         device = details.get("device")
 
@@ -653,14 +671,15 @@ def get_test_display_name(result):
 
 
 def format_detail_value(key, value):
-    """Muuttaa yksittäisen mittausarvon luettavaan muotoon."""
-
+    # Puuttuva mittausarvo muutetaan selkeäksi tekstitiedoksi
     if value is None:
         return "Ei tietoa"
 
+    # Muutetaan totuusarvot suomenkielisiksi vastausmuodoiksi
     if isinstance(value, bool):
         return "Kyllä" if value else "Ei"
 
+    # Muistin MB-arvo näytetään sekä GiB-arvona että alkuperäisenä megatavuna
     if key == "memory_mb" and isinstance(value, (int, float)):
         return f"{value / 1024:.2f} GiB ({value} MB)"
 
@@ -674,8 +693,7 @@ def format_detail_value(key, value):
 
 
 def build_temperature_rows(sensors):
-    """Muodostaa lämpötila-antureista luettavat rivit."""
-
+    # Ei kelvolliset lämpötila-anturit ohitetaan ilman virheellistä taulukkoa
     rows = []
 
     if not isinstance(sensors, dict):
@@ -685,6 +703,7 @@ def build_temperature_rows(sensors):
         if not isinstance(sensor, dict):
             continue
 
+        # Anturin oma nimi käytetään tunnisteen sijaan, jos se on saatavilla
         sensor_name = sensor.get("sensor") or sensor_id
 
         parts = []
@@ -695,6 +714,7 @@ def build_temperature_rows(sensors):
         maximum = sensor.get("max_c")
         samples = sensor.get("samples")
 
+        # Lisätään vain mittaukset, jotka ovat todellisuudessa saatavilla
         if latest is not None:
             parts.append(f"Viimeisin {latest} °C")
 
@@ -730,8 +750,7 @@ def build_temperature_rows(sensors):
     return rows
 
 def format_alert_list(value):
-    """Muuttaa hälytyslistan luettavaksi tekstiksi."""
-
+    # Jos hälytyslista ei ole odotettu tyyppi, käytetään yleistä arvomuotoilua
     if not isinstance(value, list):
         return format_value(value)
 
@@ -742,8 +761,7 @@ def format_alert_list(value):
 
 
 def format_external_power_sources(sources):
-    """Muodostaa virtalähteistä luettavan yhteenvedon."""
-
+    # Puuttuva tai tyhjä virtalähdelista näytetään selkeästi
     if not isinstance(sources, list) or not sources:
         return "Ei tietoja"
 
@@ -773,8 +791,7 @@ def format_external_power_sources(sources):
 
 
 def build_monitoring_rows(monitoring, prefix="Akun seuranta"):
-    """Muuttaa akun ajallisen seurannan tiedot PDF-riveiksi."""
-
+    # Ajallisen seurannan tiedot muotoillaan vain, jos ne ovat sanakirja
     if not isinstance(monitoring, dict):
         return []
 
@@ -807,8 +824,7 @@ def build_monitoring_rows(monitoring, prefix="Akun seuranta"):
 
 
 def build_battery_rows(battery):
-    """Muodostaa yhden akun kaikista tiedoista raporttirivit."""
-
+    # Virheellistä akun tietomuotoa ei lisätä raporttiin
     if not isinstance(battery, dict):
         return []
 
@@ -816,6 +832,7 @@ def build_battery_rows(battery):
 
     rows = []
 
+    # Jos akkua ei tunnisteta, lisätään vain tunnistustieto
     if battery.get("battery_present") is False:
         return [
             (f"{battery_name} - Akun tunnistus", "Akkua ei havaittu")
@@ -886,8 +903,7 @@ def build_battery_rows(battery):
     return rows
 
 def build_result_detail_rows(details):
-    """Poimii testituloksista PDF-raporttiin sopivat tiedot."""
-
+    # Testin lisätiedot muotoillaan vasta, kun ne ovat sanakirja
     if not isinstance(details, dict):
         return []
 
@@ -905,6 +921,7 @@ def build_result_detail_rows(details):
 
     batteries = details.get("batteries")
 
+    # Usean tai yhden akun lista käsitellään omana erityistapauksena
     has_battery_list = (
         isinstance(batteries, list)
         and len(batteries) > 0
@@ -1064,8 +1081,7 @@ def build_result_detail_rows(details):
     return rows
 
 def add_test_results(story, test_run, styles):
-    """Lisää testitulokset ja yksittäiset mittaustiedot."""
-
+    # Testitulokset haetaan testiajon sisäisestä tuloslistasta
     results = test_run.get("results", [])
 
     story.append(
@@ -1073,6 +1089,7 @@ def add_test_results(story, test_run, styles):
     )
 
     if not results:
+        # Tyhjä tuloslista näytetään käyttäjälle selkeänä ilmoituksena
         story.append(
             Paragraph(
                 "Testituloksia ei löytynyt.",
@@ -1183,8 +1200,7 @@ def add_test_results(story, test_run, styles):
 
 
 def add_bullet_list(story, title, items, styles):
-    """Lisää diagnoosin luettelon."""
-
+    # Tyhjä tai virheellinen luettelo ohitetaan kokonaan
     if not isinstance(items, list) or not items:
         return
 
@@ -1207,8 +1223,7 @@ def add_bullet_list(story, title, items, styles):
 
 
 def build_evidence_rows(evidence):
-    """Poimii diagnoosin todisteista luettavat tiedot."""
-
+    # Diagnoosin evidenssi näytetään vain kelvollisena sanakirjana
     if not isinstance(evidence, dict):
         return []
 
@@ -1277,8 +1292,7 @@ def build_evidence_rows(evidence):
     return rows
 
 def add_diagnosis(story, diagnosis, styles):
-    """Lisää diagnoosit ja suositellut toimenpiteet."""
-
+    # Lisätään diagnoosion otsikko raportin loogiseen järjestykseen
     story.append(
         Paragraph(
             "Diagnoosi ja havainnot",
@@ -1286,6 +1300,7 @@ def add_diagnosis(story, diagnosis, styles):
         )
     )
 
+    # Diagnoosin puuttuminen ei saa estää raportin muuten muodostumista
     if not isinstance(diagnosis, dict):
         story.append(
             Paragraph(
@@ -1308,6 +1323,7 @@ def add_diagnosis(story, diagnosis, styles):
         else status
     )
 
+    # Tilan väri haetaan raportille yhteisestä tilavärikartasta
     color = get_status_color(status)
 
     diagnosis_table = Table(
@@ -1348,6 +1364,7 @@ def add_diagnosis(story, diagnosis, styles):
 
     findings = diagnosis.get("findings", [])
 
+    # Jos havaintoja ei ole, raporttiin lisätään vain diagnoosin yhteenveto
     if not findings:
         story.append(
             Paragraph(
@@ -1366,6 +1383,7 @@ def add_diagnosis(story, diagnosis, styles):
 
     for index, finding in enumerate(findings, start=1):
 
+        # Virheelliset tai muun tyyppiset havainnot ohitetaan
         if not isinstance(finding, dict):
             continue
 
@@ -1445,8 +1463,7 @@ def add_diagnosis(story, diagnosis, styles):
 
 
 def add_summary_cards(story, results, styles):
-    """Lisää testien määrät ja tilojen lukumäärät."""
-
+    # Lasketaan aluksi jokaisen testitilan määrä
     counts = {
         "PASS": 0,
         "WARNING": 0,
@@ -1455,6 +1472,7 @@ def add_summary_cards(story, results, styles):
     }
 
     for result in results:
+        # Tuntematon tilanne käsitellään UNKNOWN-luokassa
         status = str(
             result.get("status", "UNKNOWN")
         ).upper()
@@ -1503,8 +1521,7 @@ def add_summary_cards(story, results, styles):
 
 
 def add_report_header(story, test_run, styles):
-    """Lisää raportin otsikon ja testiajon perustiedot."""
-
+    # Raportin otsikko ja alikuvateksti muodostavat ensimmäisen sivun yläosan
     story.append(
         Paragraph(
             "PC Diagnostics",
@@ -1573,10 +1590,10 @@ def add_report_header(story, test_run, styles):
 
 
 def draw_page_decorations(canvas, document):
-    """Lisää sivuille ylä- ja alatunnisteet."""
-
+    # Tallennetaan canvasin nykyinen tila, jotta piirrettävät arvot eivät vuoda seuraaville sivuille
     canvas.saveState()
 
+    # A4-sivun mitat haetaan ReportLab:n sivukokoasetuksesta
     page_width, page_height = A4
 
     # Ylätunniste.
@@ -1635,13 +1652,14 @@ def draw_page_decorations(canvas, document):
 
 
 def create_pdf_report(test_run, diagnosis=None):
-    """Muodostaa PDF-raportin testituloksista."""
-
+    # Estetään raportin muodostus, jos testiajon päädata ei ole sanakirja
     if not isinstance(test_run, dict):
         raise ValueError("Testiajon tiedot ovat virheelliset")
 
+    # PDF tallennetaan ensin muistivirtaan, jotta palautettava tiedosto voidaan lukita myöhemmin
     output = BytesIO()
 
+    # Tekstityylit luodaan kerran koko raportille
     styles = create_styles()
 
     document = SimpleDocTemplate(
@@ -1656,10 +1674,12 @@ def create_pdf_report(test_run, diagnosis=None):
         subject="Tietokoneen laitteiston testitulokset"
     )
 
+    # Story-listaan kerätään PDF:n kappaleet, taulukot ja välit oikeassa järjestyksessä
     story = []
 
     results = test_run.get("results", [])
 
+    # Tuloksena ei kelvollinen lista muutetaan tyhjäksi raporttia varten
     if not isinstance(results, list):
         results = []
 

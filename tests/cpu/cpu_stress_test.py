@@ -1,3 +1,4 @@
+# Importit
 import os
 import platform
 import shutil
@@ -20,7 +21,7 @@ def read_temp():
   if sensors is None:
     raise RuntimeError("lm-sensors ohjelmaa ei ole asennettu")
 
-  # haetaan anturien tiedot json muodossa
+  # Haetaan anturien tiedot json muodossa
   completed = subprocess.run(
     [sensors, "-j"],
     capture_output=True,
@@ -81,6 +82,7 @@ def read_cpu_frequencies():
   # CPUFreq hakemisto sisältää prosessorin taajuuspoliitiikat
   cpufreq_path = Path("/sys/devices/system/cpu/cpufreq")
 
+  # Jos CPUFreq-tietoja ei ole, palautetaan tyhjä lista
   if not cpufreq_path.is_dir():
     return frequencies
 
@@ -106,8 +108,10 @@ def read_cpu_frequencies():
           break
 
       except (OSError, ValueError):
+        # Yritetään seuraavaa taajuustiedostoa
         continue
 
+    # Ohitetaan käytäntö, jos taajuutta ei saatu luettua
     if frequency_khz is None:
       continue
 
@@ -136,7 +140,7 @@ def read_cpu_throttling():
 
   cpu_path = Path("/sys/devices/system/cpu")
 
-  # Näitä laskureita linux tarjoaa tuetuilla intel suorittimilla
+  # Näitä laskureita Linux tarjoaa tuetuilla Intel-suorittimilla
   counter_names = (
     "core_throttle_count",
     "package_throttle_count",
@@ -166,16 +170,17 @@ def read_cpu_throttling():
         counters[counter_name] = value
 
       except (OSError,  ValueError):
+        # Laskuri voi puuttua, joten jatketaan seuraavaan
         continue
 
+    # Lisätään suoritin vain, jos siitä saatiin laskuritietoja
     if counters:
       throttling[processor_path.name] = counters
 
   return throttling
 
 def run_cpu_stress_test(duration_seconds=300):
-  
-  # Tulokset
+  # Alustetaan testitulokset UNKNOWN-tilaan
   result = {
     "test_id": "cpu_stress",
     "test_name": "CPU Stress Test",
@@ -184,20 +189,20 @@ def run_cpu_stress_test(duration_seconds=300):
     "details": {}
   }
 
-  # chekataan ollaanko linuxissa
+  # CPU-testi vaatii Linuxin
   if platform.system() != "Linux":
     result["message"] = "Testi vaatii Linuxin"
     return result
 
-  # Chekataan löytyykö stress-ng koneelta
+  # Tarkistetaan löytyykö stress-ng
   stress_ng = shutil.which("stress-ng")
 
-  # Jos stress-ng ei löydy koneelta ilmoitetaan siitä tuloksissa ja palautetaan tulokset
+  # Jos ohjelmaa ei löydy, testiä ei voida suorittaa
   if stress_ng is None:
     result["message"] = "stress-ng ei ole asennettu"
     return result
 
-  # Asetetaan testin kesto (sek), työprosessit sekä cpu:n kuorma
+  # Määritetään testin kesto, työprosessien määrä ja CPU-kuorma
   duration = duration_seconds
   workers = (
     len(os.sched_getaffinity(0))
@@ -220,16 +225,16 @@ def run_cpu_stress_test(duration_seconds=300):
   process = None
   start_time = time.monotonic()
 
-  # Lista mihin tallennetaan rasitustestin aikana otetut lämpötila mittaukset
+  # Lista rasitustestin aikaisille mittauksille
   samples = []
-  # Lista mahdollisille virheille
+  # Lista mittauksen aikana löytyneille virheille
   monitoring_errors = []
   temperature_monitoring_available = False
-  # Tallennetaan lämpökuristuksen laskurin ennen testiä
+  # Luetaan lämpökuristuksen laskurit ennen testiä
   throttling_before = read_cpu_throttling()
   # Tapahtuma jolla seurantasäikeen suoritus lopetetaan
   stop_monitoring = threading.Event()
-  # Alustetaan cpu:n seurantaan käytettävä säe
+  # Alustetaan CPU:n seurantaan käytettävä säie
   monitor_thread = None
 
   # Seuraa cpu:n käyttöastetta ja lämpötiloja testin aikana
@@ -246,7 +251,7 @@ def run_cpu_stress_test(duration_seconds=300):
       # Haetaan cpu:n käyttöaste
       cpu_usage = psutil.cpu_percent(interval=None)
 
-      # Luetaan prosessroin kellotaajuudet
+      # Luetaan prosessorin kellotaajuudet
       cpu_frequencies = read_cpu_frequencies()
 
       try:
@@ -262,7 +267,7 @@ def run_cpu_stress_test(duration_seconds=300):
         RuntimeError,
         subprocess.TimeoutExpired
       ) as error:
-        # Jos jokin virhe tulee vastaan niin käytetään vain tyhjää sanakirjaa
+        # Jos mittaus epäonnistuu, jatketaan testiä ilman lämpötilatietoja
         temperatures = {}
 
         # Tallennetaan virhe
@@ -278,7 +283,7 @@ def run_cpu_stress_test(duration_seconds=300):
       })
 
   try:
-    # Käynnistetään testi ohjelma
+    # Käynnistetään stress-ng
     process = subprocess.Popen(
       command,
       stdout=subprocess.PIPE,
@@ -287,7 +292,7 @@ def run_cpu_stress_test(duration_seconds=300):
       start_new_session=True
     )
 
-    # Käynnistetään lämpötilojen ja cpu käyttöasteen seuranta
+    # Käynnistetään lämpötilojen ja CPU-käyttöasteen seuranta
     monitor_thread = threading.Thread(
       target=monitor_cpu,
       daemon=True
@@ -296,7 +301,7 @@ def run_cpu_stress_test(duration_seconds=300):
     # Aloitetaan mittausten kerääminen testin rinnalla
     monitor_thread.start()
 
-    # Odotetaan max 330sec testin valmistumiseksi ja sen jälkeen tallennetaan tulosteet stdout, stderr muuttujiin
+    # Odotetaan testin valmistumista ja tallennetaan ohjelman tulosteet
     stdout, stderr = process.communicate(timeout=duration + 30)
 
     # Testiin kulunut aika
@@ -312,21 +317,21 @@ def run_cpu_stress_test(duration_seconds=300):
       "output": (stdout + "\n" + stderr)[-3000:]
     }
 
-    # Testin returncode tarkistukset. Koodi 0 = Hyvä
+    # Tuloksen tila päätellään stress-ng:n paluuarvosta
     if process.returncode == 0:
       result["status"] = "PASS"
       result["message"] = (
         "CPU-rasitustesti valmistui ilman "
         "stress-ng:n ilmoittamia virheitä."
       )
-    # Koodi 2 niin j otain häikkää ilmeni
+    # Paluuarvo 2 tarkoittaa että kuormitustyö epäonnistui
     elif process.returncode == 2:
       result["status"] = "FAIL"
       result["message"] = (
         "stress-ng ilmoitti kuormitustyöprosessin "
         "epäonnistumisesta."
       )
-    # Koodi 3,4,5,6,7 niin testi keskeytyi poikkeavasti
+    # Paluuarvot 3–7 kertovat poikkeavasta testin suorituksesta
     elif process.returncode in (3, 4, 5, 6, 7):
       result["status"] = "WARNING"
       result["message"] = (
@@ -342,7 +347,7 @@ def run_cpu_stress_test(duration_seconds=300):
       )
 
   except subprocess.TimeoutExpired:
-    # pysäytä kaikki prosessit jos prosessissa menee liian pitkään
+    # Pysäytetään testi, jos se ylittää aikarajan
     try:
       os.killpg(process.pid, signal.SIGKILL)
     except ProcessLookupError:
@@ -361,19 +366,19 @@ def run_cpu_stress_test(duration_seconds=300):
       "timeout": True
     })
 
-  # OSError checkkaus jos tässä häikkää ilmoitetaan tuloksen viestiin
+  # Käynnistysvirhe lisätään tuloksen viestiksi
   except OSError as error:
     result["message"] = f"CPU-testin käynnistys epäonnistui: {error}"
 
   finally:
-    # Ilmoitetaan seurantasäikeelle että testi on loppunut
+    # Ilmoitetaan seurantasäikeelle että testi on päättynyt
     stop_monitoring.set()
 
-    # Odotetaan että lämpöjenseuranta loppuu
+    # Odotetaan että lämpötilaseuranta päättyy
     if monitor_thread is not None:
       monitor_thread.join(timeout=7)
 
-    # Luetaan lämpökuristuksen laskurit testin jälkeen
+    # Luetaan lämpökuristuksen laskurit testin jälkeen vertailua varten
     throttling_after = read_cpu_throttling()
 
     throttling_changes = {}
@@ -386,7 +391,7 @@ def run_cpu_stress_test(duration_seconds=300):
         {}
       )
 
-      # Etsitään laskurit jotka löytyivät molemmissa mittauksissa
+      # Verrataan vain laskureita, jotka löytyivät molemmissa mittauksissa
       comparable_counters = (
         set(before_counters.keys()) &
         set(after_counters.keys())
@@ -416,7 +421,7 @@ def run_cpu_stress_test(duration_seconds=300):
       for difference in processor_changes.values()
     )
 
-    # kerätään kaikki mitatut cpu:n käyttöasteet
+    # Kerätään kaikki CPU-käyttöasteet testin ajalta
     cpu_values = [
       sample["cpu_usage_percent"]
       for sample in samples
@@ -425,7 +430,7 @@ def run_cpu_stress_test(duration_seconds=300):
 
     sensors_data = {}
 
-    # Käydään testin aikana kerätyt mittaukset läpi
+    # Käydään testin aikana kerätyt lämpötilamittaukset läpi
     for sample in samples:
       # Erotellaan jokaisen anturin lämpötilat omiin listoihinsa
       for sensor_id, temperature in sample[
@@ -436,7 +441,7 @@ def run_cpu_stress_test(duration_seconds=300):
 
         sensors_data[sensor_id].append(temperature)
 
-    # Kerätään kellotaajuudet yhtenn politiikkittain
+    # Kerätään kellotaajuudet CPUFreq-käytäntöjen mukaan
     frequency_data = {}
 
     for sample in samples:
@@ -464,6 +469,7 @@ def run_cpu_stress_test(duration_seconds=300):
 
     temperature_summary = {}
 
+    # Muodostetaan jokaiselle anturille lämpötilayhteenveto
     for sensor_id, values in sensors_data.items():
       # Tallennetaan ensimmäinen, viimeinen, pienin, suurin ja keskimääräinen lämpötila
       temperature_summary[sensor_id] = {
@@ -502,5 +508,5 @@ def run_cpu_stress_test(duration_seconds=300):
       "thermal_throttling_changes": throttling_changes
     })
 
-  # Palautetaan tulokset
+  # Palautetaan testin tulokset ja mittaustiedot
   return result

@@ -33,6 +33,7 @@ from engine.database import (
   get_diagnosis
 )
 
+# Luodaan Flask-sovellus
 app = Flask(__name__)
 
 # Käyttöliittymässä näytettävät testien nimet
@@ -47,7 +48,7 @@ TEST_NAMES = {
   "battery": "Akun kuntotesti"
 }
 
-# Yhdentesti ajon tila
+# Yhden testiajon tila
 test_state = {
   "status": "idle",
   "selected_tests": [],
@@ -63,9 +64,10 @@ test_state = {
   "error": None
 }
 
-# Estää sen että testejä ei voida ajaa samaan aikaan
+# Estetään testiajon tilan samanaikainen muuttaminen
 state_lock = threading.Lock()
 
+# Muodostetaan testit ja SMART-levykohtaiset työtehtävät
 def build_test_jobs(selected_tests, smart_device):
   # Muodostetaan jokaiselle testille oma suoritettava työ
   jobs = []
@@ -89,6 +91,7 @@ def build_test_jobs(selected_tests, smart_device):
         selected_disk = get_selected_disk(disk_id)
         selected_id = selected_disk.get("id")
 
+        # Lisätään levy listaan jos sille löytyi tunniste
         if selected_id:
           disk_ids.append(selected_id)
 
@@ -96,12 +99,15 @@ def build_test_jobs(selected_tests, smart_device):
       disk_ids = list(dict.fromkeys(disk_ids))
 
     elif smart_device:
+      # Tarkistetaan myös yksittäinen valittu levy
       selected_disk = get_selected_disk(smart_device)
       selected_id = selected_disk.get("id")
 
       if selected_id:
+        # Tallennetaan levyn tunniste testin käynnistystä varten
         disk_ids.append(selected_id)
 
+    # SMART-testiä ei voida ajaa, jos yhtään levyä ei löytynyt
     if not disk_ids:
       raise ValueError("SMART-testille ei löytynyt valittuja levyjä")
 
@@ -130,6 +136,7 @@ def execute_tests(test_jobs, run_id, timestamp, memory_loops, cpu_duration_minut
 
       # Päivitetään testin etenemistiedot
       def update_progress(progress):
+        # Säilytetään uusimman testin eteneminen jaettuun tilaan
         with state_lock:
           test_state["current_progress"] = progress
 
@@ -175,6 +182,7 @@ def execute_tests(test_jobs, run_id, timestamp, memory_loops, cpu_duration_minut
       "results": results
     }
 
+    # Muodostetaan diagnoosi kaikista testituloksista
     try:
       diagnosis = analyze_test_run(combined_run)
 
@@ -231,6 +239,7 @@ def execute_tests(test_jobs, run_id, timestamp, memory_loops, cpu_duration_minut
 
     # Tallennetaan diagnoosi erillisenä toimintona
     if database_saved:
+      # Tallennetaan diagnoosi vasta kun testikerta on tallentunut onnistuneesti
       try:
         save_diagnosis(
           run_id,
@@ -276,13 +285,16 @@ def index():
     for test_id in TESTS
   ]
 
+  # Välitetään testien nimet sivupohjaan
   return render_template("index.html", tests=tests)
 
 @app.route("/api/start", methods=["POST"])
 def start_tests():
   # Käynnistää testit jotka käyttäjä valitsee
+  # Luetaan selaimen lähettämä JSON-pyyntö
   data = request.get_json(silent=True)
 
+  # Pyyntö pitää olla JSON-objekti
   if not isinstance(data, dict):
     return jsonify({
       "error": "Virheellinen pyyntö"
@@ -290,6 +302,7 @@ def start_tests():
 
   selected = data.get("selected_tests")
 
+  # Valittujen testien täytyy olla listassa
   if not isinstance(selected, list) or not selected:
     return jsonify({
       "error": "Valitse vähintään yksi testi."
@@ -304,7 +317,7 @@ def start_tests():
       "error": "Tuntematon testi valinassa"
     }), 400
 
-  # RAM-testin kierrosmäärä
+  # RAM-testin oletuskierrosmäärä
   memory_loops = 4
 
   if "memory_stress" in selected:
@@ -315,7 +328,7 @@ def start_tests():
         "error": "RAM-testin kierrosmäärän pitää olla kokonaisluku väliltä 1–4"
       }), 400
 
-  # RAM-testin muistimäärä GiB-yksikössä
+  # RAM-testin muistimäärä muunnetaan myöhemmin megatavuiksi
   memory_mb = None
 
   if "memory_stress" in selected:
@@ -328,6 +341,7 @@ def start_tests():
         and (memory_gib * 2) % 1 == 0
       )
 
+      # Muistimäärän pitää olla sallituissa rajoissa puolen GiB:n tarkkuudella
       if not valid_memory:
         return jsonify({
           "error": (
@@ -404,7 +418,7 @@ def start_tests():
       "error": None
     })
 
-    # suoritetaan testi erillisessä säikeessä
+    # Suoritetaan testit erillisessä säikeessä, jotta pyyntö palautuu heti
     worker = threading.Thread(
       target=execute_tests,
       args=(test_jobs, run_id, timestamp, memory_loops, cpu_duration_minutes, gpu_duration_minutes, memory_mb),
@@ -422,6 +436,7 @@ def start_tests():
 def get_status():
   # Palauttaa testien tilan selaimessa
   with state_lock:
+    # Luodaan kopio tilasta lukituksen sisällä
     current_state = {
       "status": test_state["status"],
       "selected_tests": list(test_state["selected_tests"]),
@@ -444,24 +459,24 @@ def get_status():
 @app.route("/api/hardware")
 def get_hardware():
   try:
-    # Haetaan haku funktio enginestä
+    # Haetaan laitteiston keräysfunktio enginestä
     from engine.inventory import collect_hardware_info
 
-    # Tallennetaan ja palautetaan tiedot
+    # Kerätään laitteistotiedot ja palautetaan ne selaimelle
     information = collect_hardware_info()
     return jsonify(information)
 
-  # Jos virhe niin ilmoitetaan
+  # Jos tietojen haku epäonnistuu, palautetaan virheilmoitus
   except Exception as error:
     return jsonify({
       "error": f"Laitteistotietoja ei saatu: {error}"
     }), 503
 
 
-# käytettävissä olevien levyjen haku
+# Käytettävissä olevien levyjen haku
 @app.route("/api/disks")
 def get_disks():
-  # haetaan valittavissa olevat levyt ensin
+  # Haetaan levyt, jotka käyttäjä voi valita SMART-testiin
   try:
     disks = list_smart_disks()
 
@@ -477,6 +492,7 @@ def get_disks():
 @app.route("/api/history")
 def get_history():
   try:
+    # Haetaan viimeisimmät tallennetut testikerrat
     runs = list_test_runs(limit=50)
 
     return jsonify({
@@ -491,13 +507,16 @@ def get_history():
 @app.route("/api/history/<run_id>")
 def get_history_details(run_id):
   try:
+    # Haetaan yksi testikerta tunnisteen perusteella
     test_run = get_test_run(run_id)
 
+    # Palautetaan virhe, jos testikertaa ei löydy
     if test_run is None:
       return jsonify({
         "error": "Testikertaa ei löytynyt"
       }), 404
 
+    # Haetaan tallennettu diagnoosi tai muodostetaan se tarvittaessa uudelleen
     test_run["diagnosis"] = (
       get_diagnosis(run_id)
       or analyze_test_run(test_run)
@@ -513,18 +532,22 @@ def get_history_details(run_id):
 @app.route("/api/history/<run_id>/report")
 def download_history_report(run_id):
   try:
+    # Haetaan testitulokset PDF-raporttia varten
     test_run = get_test_run(run_id)
 
+    # Raporttia ei voida muodostaa jos testikertaa ei löydy
     if test_run is None:
       return jsonify({
         "error": "Testikertaa ei löytynyt"
       }), 404
 
+    # Käytetään tallennettua diagnoosia tai analysoidaan tulokset uudelleen
     diagnosis = (
       get_diagnosis(run_id)
       or analyze_test_run(test_run)
     )
 
+    # Muodostetaan PDF muistissa olevaksi tiedostoksi
     pdf_file = create_pdf_report(
       test_run,
       diagnosis
@@ -546,8 +569,10 @@ def download_history_report(run_id):
 @app.route("/api/history/<run_id>", methods=["DELETE"])
 def delete_history_run(run_id):
   try:
+    # Poistetaan valittu testikerta tietokannasta
     deleted = delete_test_run(run_id)
 
+    # Ilmoitetaan jos poistettavaa testikertaa ei löytynyt
     if not deleted:
       return jsonify({
         "error": "Testikertaa ei löytynyt"
@@ -563,6 +588,7 @@ def delete_history_run(run_id):
     }), 503
 
 if __name__ == "__main__":
+  # Käynnistetään Flask vain kun tätä tiedostoa ajetaan suoraan
   app.run(
     host="127.0.0.1",
     port=5000,

@@ -1,3 +1,4 @@
+# Importit
 import json
 import os
 import platform
@@ -8,7 +9,7 @@ import shutil
 from engine.storage_devices import get_selected_disk
 
 def run_smart_test(device_path=None):
-  # Tulokset
+  # Alustetaan testitulokset UNKNOWN-tilaan
   result = {
     "test_id": "smart",
     "test_name": "Storage SMART Health",
@@ -17,17 +18,18 @@ def run_smart_test(device_path=None):
     "details": {}
   }
 
-  # Chekataan ollaanko linuxissa
+  # SMART-testi vaatii Linuxin
   if platform.system() != "Linux":
     result["message"] = "SMART-testi vaatii Linuxin"
     return result
 
+  # Levy täytyy valita ennen SMART-testin suorittamista
   if not device_path:
     result["message"] = "SMART-testille ei valittu levyä"
     return result
 
   try:
-    # Varmistetaan että levy on hyvä
+    # Varmistetaan että valittu levy löytyy sallituilta levyiltä
     selected_disk = get_selected_disk(device_path)
     device_path = selected_disk["id"]
 
@@ -38,25 +40,25 @@ def run_smart_test(device_path=None):
     return result
 
   try:
-    # Haetaan laitteen polku ja infot
+    # Selvitetään levyn oikea polku
     device_path = os.path.realpath(device_path)
 
-    # Jos laitepolku ei ala /dev/ ilmoitetaan siitä
+    # Varmistetaan että polku osoittaa /dev-hakemistoon
     if not device_path.startswith("/dev/"):
       raise ValueError("Virheellinen laitepolku")
 
     device_info = os.stat(device_path)
 
-    # Tarkistaa onko laite lohkolaite eli esim. kiintoly, ssd, tai usb
+    # Tarkistetaan että kohde on levy tai muu lohkolaite
     if not stat.S_ISBLK(device_info.st_mode):
       raise ValueError("Kohde ei ole lohkolaite")
 
-  # Varaudutaan OsErroriin ja ValueErroriin
-  # Ilmoitetaan Jos levyä ei löydy
+  # Ilmoitetaan jos laitetta ei löydy tai sen polku on virheellinen
   except (OSError, ValueError):
     result["message"] = "Testattavaa levyä ei löytynyt"
     return result
 
+  # Etsitään smartctl-ohjelma ennen testin käynnistämistä
   smartctl_path = shutil.which("smartctl")
 
   if smartctl_path is None:
@@ -64,7 +66,7 @@ def run_smart_test(device_path=None):
     return result
 
   try:
-    # Ajetaan testi sovellus komenolla
+    # Haetaan levyn SMART-tiedot JSON-muodossa
     completed = subprocess.run(
       [smartctl_path, "--all", "--json", device_path],
       capture_output=True,
@@ -73,7 +75,7 @@ def run_smart_test(device_path=None):
       check=False
     )
 
-    # Testin lopputuloksen exit_code
+    # Tallennetaan ohjelman paluuarvo
     exit_code = completed.returncode
 
     result["details"].update({
@@ -82,23 +84,27 @@ def run_smart_test(device_path=None):
       "smartctl_stderr": (completed.stderr or "")[-4000:]
     })
 
-    # Testin lopputuloksen data
+    # Muutetaan SMART-ohjelman JSON-tuloste käsiteltäväksi dataksi
     data = json.loads(completed.stdout)
 
+    # Tuloksen täytyy olla sanakirja ennen tarkempien tietojen lukemista
     if not isinstance(data, dict):
       result["message"] = "SMART-tulos ei ollut kelvollinen JSON-objekti"
       return result
 
-    # Otetaan smart_status ja testin passed tulos talteen
+    # Haetaan SMART-terveystila ja NVMe-tiedot tuloksesta
     smart_status = data.get("smart_status")
+    # Varmistetaan että SMART-terveystila on sanakirjassa
     if not isinstance(smart_status, dict):
       smart_status = {}
     passed = smart_status.get("passed")
     nvme_health = data.get("nvme_smart_health_information_log")
+    # NVMe-tiedot eivät ole saatavilla kaikilla levyillä
     if not isinstance(nvme_health, dict):
       nvme_health = {}
     critical_warning = nvme_health.get("critical_warning")
     ata_smart = data.get("ata_smart_attributes")
+    # ATA-levyjen SMART-arvot luetaan omasta taulukostaan
     if not isinstance(ata_smart, dict):
       ata_smart = {}
     ata_table = ata_smart.get("table")
@@ -107,6 +113,7 @@ def run_smart_test(device_path=None):
 
     ata_values = {}
 
+    # Poimitaan levyn ATA-ominaisuuksien raakadata
     for attribute in ata_table:
       if not isinstance(attribute, dict):
         continue
@@ -125,7 +132,7 @@ def run_smart_test(device_path=None):
     nvme_available_spare = nvme_health.get("available_spare")
     nvme_spare_threshold = nvme_health.get("available_spare_threshold")
 
-    # Täydennetään testin datalla tulosten tiedot
+    # Tallennetaan levyn perustiedot ja SMART-arvot testitulokseen
     result["details"] = ({
       "device": device_path,
       "model": data.get("model_name"),
@@ -142,26 +149,26 @@ def run_smart_test(device_path=None):
       "nvme_available_spare_threshold": nvme_spare_threshold
     })
 
-    # Exit koodin bitit 8 (SMART vika) ja 16 (prefail varoitus) tarkoittavat levyvikaa ilmoitetaan niistä tulokseen
+    # Paluuarvon bitit 8 ja 16 kertovat vakavasta SMART-viasta
     if exit_code >= 0 and exit_code & (8 | 16):
       result["status"] = "FAIL"
       result["message"] = "Levy ilmoittaa SMART-viasta"
 
-    # Jos testin antama passed parametri on False ilmoitetaan että testit epäonnistuivat (FAIL)
+    # SMART-testin hylkäämä terveystila merkitään FAIL-tilaksi
     elif passed is False:
       result["status"] = "FAIL"
       result["message"] = "SMART-terveystarkistus epäonnistui"
 
-    # Negatiivinen exit koodi meinaa että testin prosessi keskeytyi
-    # Exit koodin bittien tarkistus 1 (komentovirhe), 2 (laite ei aukea tai ei ole oikeuksia) ja 4 (SMART komento epäonnistui)
+    # Negatiivinen paluuarvo kertoo prosessin keskeytymisestä
+    # Bitit 1, 2 ja 4 kertovat SMART-komennon suoritusongelmista
     elif exit_code < 0 or exit_code & (1 | 2 | 4):
       result["status"] = "UNKNOWN"
       result["message"] = (
         "SMART-tietoja ei saatu luettua luotettavasti"
       )
 
-    # Tarkisteaan onko levyllä viallisia tai odottavia sektoreita
-    # Jos jokin arvoista on yli 0 niin varoitetaan siitä tuloksessa
+    # Tarkistetaan onko levyllä virheellisiä tai odottavia sektoreita
+    # Positiivinen arvo mistä tahansa näistä merkitsee varoitusta
     elif any(
       isinstance(value, int) and not isinstance(value, bool) and value > 0
       for value in (
@@ -173,8 +180,8 @@ def run_smart_test(device_path=None):
       result["status"] = "WARNING"
       result["message"] = "Levyn SMART-arvoissa havaittiin sektorivirheitä"
 
-    # Tarkistetaan onko nvme levylle tallentunut mediavirheitä
-    # Jos virheiden määrä on yli 0 niin varoitetaan siitä tuloksessa
+    # Tarkistetaan onko NVMe-levylle tallentunut mediavirheitä
+    # Positiivinen virhemäärä merkitsee varoitusta
     elif (
       isinstance(nvme_media_errors, int)
       and nvme_media_errors > 0
@@ -182,8 +189,8 @@ def run_smart_test(device_path=None):
       result["status"] = "WARNING"
       result["message"] = "NVME-levyn historiassa havaittiin mediavirheitä"
 
-    # Tarkistaan nvme ssd:n arvioitu kuluminen
-    # Jos kulumisarvio on 100% tai enemmän niin varoitetaan siitä tuloksessa
+    # Tarkistetaan NVMe-SSD:n arvioitu kuluminen
+    # Jos kulumisarvio on vähintään 100 %, lisätään varoitus
     elif (
       isinstance(nvme_percentage_used, int)
       and nvme_percentage_used >= 100
@@ -191,8 +198,8 @@ def run_smart_test(device_path=None):
       result["status"] = "WARNING"
       result["message"] = "NVME-SSD:n ilmoitettu kulumisarvio on vähintään 100%"
 
-    # Tarkistaan nvme levyjen jäljellä oleva varakapasiteetti
-    # Jos varakapasiteetti on saavuttanut tai alittunut varoitusrajan niin varoitetaan siitä tuloksessa
+    # Tarkistetaan NVMe-levyn jäljellä oleva varakapasiteetti
+    # Varoitus lisätään, jos varakapasiteetti on saavuttanut raja-arvon
     elif (
       isinstance(nvme_available_spare, int)
       and isinstance(nvme_spare_threshold, int)
@@ -201,35 +208,35 @@ def run_smart_test(device_path=None):
       result["status"] = "WARNING"
       result["message"] = "NVME-levyn varakapasiteetti on saavuttanut varoitusrajan"
 
-    # bitti 32 (aiemmin ylittynyt raja-arvo), 64 (virhelokimerkintä), 128 (jokin itsetestin virhe)
+    # Bitit 32, 64 ja 128 kertovat SMART-historiaan tallennetuista varoituksista
     elif exit_code & (32 | 64 | 128):
       result["status"] = "WARNING"
       result["message"] = "SMART-historiassa havaittiin varoituksia"
 
-    # Jos saadaan testin NVMe terveyden tiedoista jokin kriittinen varoitus niin varoitetaan siitä tuloksessa
+    # Tarkistetaan ilmoittiko NVMe-levy kriittisestä varoituksesta
     elif isinstance(critical_warning, int) and critical_warning != 0:
       result["status"] = "WARNING"
       result["message"] = "NVMe-levy ilmoittaa varoituksesta"
 
-    # Jos testi antaa tuloksissa "passed" parametrin hyväksytyksi niin ilmoitetaan että kaikki OK 
+    # Hyväksytty SMART-terveystila merkitään PASS-tilaksi
     elif passed is True:
       result["status"] = "PASS"
       result["message"] = "SMART-terveystila on hyväksytty"
 
-    # Muulloin ilmoitetaan että terveydentilaa ei voitu määrittää
+    # Jos tulos ei vastaa muuta tilaa, terveystilaa ei pystytä määrittämään
     else:
       result["status"] = "UNKNOWN"
       result["message"] = "SMART-terveystilaa ei voitu määrittää"
 
-  # Oletetaan FileNotFoundErroria ilmoitetaan tuloksessa (Ohjelma ei löytynyt)
+  # Jos smartctl-ohjelma puuttuu, lisätään siitä ilmoitus
   except FileNotFoundError:
     result["message"] = "smartctl-ohjelmaa ei löytynyt"
 
-  # Oletetaan TimeoutExpired erroria ilmoitetaan tuloksessa (Testi aikakatkaistiin)
+  # Aikarajan ylittyessä palautetaan aikakatkaisusta ilmoitus
   except subprocess.TimeoutExpired:
     result["message"] = "SMART-testi aikakatkaistiin"
 
-  # Oletetaan JSONDecodeErroria ilmoitetaan tuloksessa (Testin tuloksesta ei saatu kelvollista JSONia)
+  # Virheellinen JSON-tulos ilmoitetaan käyttäjälle
   except json.JSONDecodeError:
     result["message"] = "SMART-tulos ei ollut kelvollista JSONia"
 

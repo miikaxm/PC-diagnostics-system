@@ -1,3 +1,4 @@
+# Importit
 import os
 import platform
 import shutil
@@ -11,7 +12,7 @@ import re
 
 # Ram testi
 def run_memory_stress_test(memory_mb=None, loops=4, timeout_seconds=7200, progress_callback=None):
-  # Tulokset
+  # Alustetaan testitulokset UNKNOWN-tilaan
   result = {
     "test_id": "memory_stress",
     "test_name": "RAM Memory Test (memtester)",
@@ -20,39 +21,39 @@ def run_memory_stress_test(memory_mb=None, loops=4, timeout_seconds=7200, progre
     "details": {}
   }
 
-  # Checkataan ollaanko linuxissa
+  # Muistitesti vaatii Linuxin
   if platform.system() != "Linux":
     result["message"] = "Muistitesti vaatii Linuxin"
     return result
 
-  # Checkataan onko järjestelmänvaljovan oikeudet
+  # Muistitesti vaatii järjestelmänvalvojan oikeudet
   if os.geteuid() != 0:
     result["message"] = "Muistitesti vaatii järjestelmänvaljovan oikeudet"
     return result
 
-  # etsitään ohjelma
+  # Etsitään memtester-ohjelma
   memtester = shutil.which("memtester")
 
-  # Jos memtester ohjelmaa ei löydy
+  # Jos ohjelmaa ei löydy, testiä ei voida suorittaa
   if memtester is None or not os.path.isfile(memtester):
     result["message"] = "memtester-ohjelmaa ei löytynyt"
     return result
 
-  #Tarkistetaan asetukset. Testikierrosten määrä
+  # Tarkistetaan testikierrosten määrä
   if type(loops) is not int or not 1 <= loops <= 4:
     result["message"] = "Virheellinen testikierrosten määrä"
     return result
 
-  # Aikaraja
+  # Tarkistetaan testin aikaraja
   if type(timeout_seconds) is not int or not 60 <= timeout_seconds <= 7200:
     result["message"] = "Virheellinen aikaraja"
     return result
 
-  # Tarkistetaan paljon ramia on käytettävissä
+  # Haetaan käytettävissä olevan RAM-muistin määrä
   memory = psutil.virtual_memory()
   available_mb = int(memory.available / (1024 ** 2))
 
-  # Testiin 50% käytettävästä ramista
+  # Käytetään testissä enintään puolet vapaasta muistista
   safe_limit_mb = min(
     available_mb // 2,
     available_mb - 1024
@@ -61,24 +62,24 @@ def run_memory_stress_test(memory_mb=None, loops=4, timeout_seconds=7200, progre
   if memory_mb is None:
     memory_mb = safe_limit_mb
 
-  # Jos muistia ei ole tarpeeksi tai se ei palauta lukua niin ilmoitetaan.
+  # Tarkistetaan että testiin on varattu riittävästi muistia
   if type(memory_mb) is not int or memory_mb < 128:
     result["message"] = "Testiin ei ole riittävästi käytettävissä olevaa RAM-muistia"
     return result
 
-  # Jos muisti ylittää turvarajan ilmoitetaan
+  # Testiin ei saa käyttää turvarajaa enempää muistia
   if memory_mb > safe_limit_mb:
     result["message"] = "Valittu muistimäärä ylittää turvallisuusrajan"
     return result
 
-  # Komento memtesterille
+  # Muodostetaan memtester-komento
   command = [
     memtester,
     f"{memory_mb}M",
     str(loops)
   ]
 
-  # Tulosten tiedot alustavasti
+  # Tallennetaan testin asetukset tuloksiin
   result["details"]= {
     "memory_mb": memory_mb,
     "available_memory_mb": available_mb,
@@ -89,11 +90,11 @@ def run_memory_stress_test(memory_mb=None, loops=4, timeout_seconds=7200, progre
     "output": ""
   }
 
-  # Alustetaan process muuttuja ja aloitus aika
+  # Alustetaan prosessi ja testin aloitusaika
   process = None
   start_time = time.monotonic()
 
-  # Ajetaan komento
+  # Käynnistetään memtester
   try:
     process = subprocess.Popen(
       command,
@@ -105,10 +106,11 @@ def run_memory_stress_test(memory_mb=None, loops=4, timeout_seconds=7200, progre
       start_new_session=True
     )
 
-    # Luetaan tulostetta erilisessä säikeessä
+    # Luetaan tulostetta erillisessä säikeessä, ettei prosessi jumitu
     output_queue = queue.Queue()
 
     def read_output():
+      # Lähetetään jokainen tulosterivi jonoon käsittelyä varten
       for line in process.stdout:
         output_queue.put(line)
       output_queue.put(None)
@@ -120,7 +122,7 @@ def run_memory_stress_test(memory_mb=None, loops=4, timeout_seconds=7200, progre
     finished = False
     loops_completed = 0
 
-    # Päivitetään etenemistiedot
+    # Lähetetään testin etenemistiedot käyttöliittymälle
     def send_progress(message, percent):
       if progress_callback is not None:
         try:
@@ -133,8 +135,9 @@ def run_memory_stress_test(memory_mb=None, loops=4, timeout_seconds=7200, progre
         except Exception:
           pass
 
-    # Luetaan tulostetta testin aikana
+    # Luetaan testin tulostetta samalla kun se suoritetaan
     while not finished:
+      # Keskeytetään testi, jos aikaraja tulee täyteen
       if time.monotonic() - start_time >= timeout_seconds:
         raise subprocess.TimeoutExpired(command, timeout_seconds)
 
@@ -146,6 +149,7 @@ def run_memory_stress_test(memory_mb=None, loops=4, timeout_seconds=7200, progre
         continue
 
       if line is None:
+        # None kertoo että tulosteen lukeminen on päättynyt
         finished = True
         continue
 
@@ -155,6 +159,7 @@ def run_memory_stress_test(memory_mb=None, loops=4, timeout_seconds=7200, progre
       match = re.search(r"Loop\s+(\d+)/(\d+)", line, re.IGNORECASE)
 
       if match:
+        # Päivitetään suoritettujen kierrosten määrä tulosterivin perusteella
         current_loop = int(match.group(1))
         loops_completed = max(
           loops_completed,
@@ -168,24 +173,24 @@ def run_memory_stress_test(memory_mb=None, loops=4, timeout_seconds=7200, progre
           percent
         )
 
-    # Odotetaan prosessin päättymistä
+    # Odotetaan memtester-prosessin päättymistä
     exit_code = process.wait()
     result["details"]["exit_code"] = exit_code
     reader.join(timeout=2)
 
     output = "".join(output_lines)
 
-    # Testiin kulunut aika
+    # Lasketaan testin kokonaiskesto
     elapsed = round(time.monotonic() - start_time, 2)
 
-    # Päivitetään tiedot
+    # Lisätään testin lopputiedot raportoitaviin tietoihin
     result["details"].update({
       "exit_code": exit_code,
       "duration_seconds": elapsed,
       "output": output[-20000:]
     })
 
-    # Jos exit_code on 0 niin kaikki OK
+    # Paluuarvo 0 tarkoittaa onnistunutta muistitestiä
     if exit_code == 0:
       result["status"] = "PASS"
       result["message"] = (
@@ -195,14 +200,14 @@ def run_memory_stress_test(memory_mb=None, loops=4, timeout_seconds=7200, progre
       loops_completed = loops
       send_progress("Muistitesti valmis", 100)
 
-    # Jos exit coden bitti 2 tai 4 on asetettu niin testissä havaittiin muistivirheitä
+    # Bitti 2 tai 4 tarkoittaa että testissä havaittiin muistivirheitä
     elif exit_code > 0 and exit_code & (2 | 4):
       result["status"]= "FAIL"
       result["message"] = (
         "Memtester havaitsi muistivirheitä"
       )
 
-    # Jos exit coden bitti 1 on asetettu niin testissä havaittiin muistin varaamiseen tai lukitsemiseen liittyviä ongelmia
+    # Bitti 1 tarkoittaa että muistin varaamisessa tai lukitsemisessa oli ongelma
     elif exit_code > 0 and exit_code & 1:
       result["status"] = "UNKNOWN"
       result["message"] = (
@@ -210,14 +215,14 @@ def run_memory_stress_test(memory_mb=None, loops=4, timeout_seconds=7200, progre
         "epäonnistui"
       )
 
-    # Muulloin ilmoitetaan että muistitesti päättyi odottamattomasti
+    # Muut paluuarvot käsitellään odottamattomana tuloksena
     else :
       result["status"] = "UNKNOWN"
       result["message"] = (
         "Muistitesti päättyi odottamattomasti"
       )
 
-  # Jos ylitetään aikaraja keskeytetään prosessi
+  # Jos aikaraja ylittyy, pysäytetään testi ja tallennetaan tuloste
   except subprocess.TimeoutExpired:
     if process is not None:
       # Lopetetaan memtesterin prosessi
@@ -229,7 +234,7 @@ def run_memory_stress_test(memory_mb=None, loops=4, timeout_seconds=7200, progre
       process.wait()
       reader.join(timeout=2)
 
-      # Kerätään vielä lukematta olevat tulosteet
+      # Luetaan jonossa vielä olevat tulosterivit
       while not output_queue.empty():
         try:
           line = output_queue.get_nowait()
@@ -246,7 +251,7 @@ def run_memory_stress_test(memory_mb=None, loops=4, timeout_seconds=7200, progre
     result["message"] = "Muistitestin aikaraja ylittyi"
     result["details"]["duration_seconds"] = round(time.monotonic() - start_time, 2)
 
-  # OsError käsittely
+  # Suoritusvirhe lisätään tuloksen viestiksi
   except OSError as error:
     result["status"] = "UNKNOWN"
     result["message"] = (

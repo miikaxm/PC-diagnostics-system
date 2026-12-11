@@ -1,82 +1,95 @@
 import math
 
+# Diagnostiikkamoottori muuttaa testiohjelmien raakatulokset
+# käyttäjälle ymmärrettäviksi havaintolistaksi.
+
 # Testitulosten analysointi
 def analyze_test_run(test_run):
     # Haetaan testikerran tulokset
     results = test_run.get("results", [])
 
+    # Estetään analysointi, jos testikerran tulosmuoto on virheellinen
     if not isinstance(results, list):
         raise ValueError("Testitulokset eivät ole lista")
 
     # Lista havaituista ongelmista ja toimenpiteistä
     findings = []
+
+    # Seurataan erikseen, kuinka monta diagnoosimoottorin tuntemaa testiä löydettiin
     analyzed_tests = 0
 
+    # Käydään testikerran kaikki tulokset läpi yksitellen
     for result in results:
         if not isinstance(result, dict):
             continue
 
+        # Poimitaan testitunniste, tila ja mahdollinen ohjelman ilmoittama viesti
         test_id = result.get("test_id")
         status = result.get("status", "UNKNOWN")
         message = result.get("message", "")
 
+        # Muutetaan tila yhtenäiseen muotoon ennen testikohtaista analysointia
         if isinstance(status, str):
             status = status.strip().upper()
         else:
             status = "UNKNOWN"
 
+        # Tuntematon tilakoodi muutetaan UNKNOWN-tilaksi
         if status not in {"PASS", "WARNING", "FAIL", "UNKNOWN"}:
             status = "UNKNOWN"
 
             if not message:
                 message = "Testi palautti tuntemattoman tilakoodin."
+
+        # Testikohtaiset lisätiedot jätetään tyhjänä sanakirjana puuttuvien tietojen sijaan
         details = result.get("details") or {}
 
         if not isinstance(details, dict):
             details = {}
 
-        # Jos testi on cpu rasitustesti niin tarkistetaan se
+        # Jos testi on CPU-rasitustesti, analysoidaan sen tulos erillään
         if test_id == "cpu_stress":
             analyzed_tests += 1
             findings.extend(
                 analyze_cpu_stress(status, message, details)
             )
 
-        # Jos testi on muistin rasitustesti niin tarkistetaan se
+        # Jos testi on muistin rasitustesti, käytetään RAM-kohtaista analysointia
         elif test_id == "memory_stress":
             analyzed_tests += 1
             findings.extend(
                 analyze_memory_stress(status, message, details)
             )
 
-        # Akun kuntotestin tulosten analysointi
+        # Akun kuntotestin tulokset analysoidaan erikseen
         elif test_id == "battery":
             analyzed_tests += 1
             findings.extend(
                 analyze_battery_test(status, message, details)
             )
 
-        # Jos testi on lämpötilatesti niin tarkistetaan se
+        # Jos testi on lämpötilatesti, tarkistetaan anturien ja raja-arvojen tulokset
         elif test_id == "temperature":
             analyzed_tests += 1
             findings.extend(
                 analyze_temperature(status, message, details)
             )
 
-        # GPU testin tulosten analysointi
+        # GPU-testiä ja sen lämpötila- sekä muistiseurannan tuloksia analysoidaan yhdessä
         elif test_id == "gpu_stress":
             analyzed_tests += 1
             findings.extend(
                 analyze_gpu_stress(status, message, details)
             )
 
-        # Jos testi on smart levytesti niin tarkistetaan se
+        # SMART- ja tallennuslevyn terveystestin tulos tunnistetaan molemmilla nimillä
         elif test_id in ("smart", "storage_smart"):
             analyzed_tests += 1
             smart_findings = analyze_smart(
                 status, message, details
             )
 
+            # Lisätään levyn nimi havaintojen otsikkoon, jos laitetiedot ovat saatavilla
             device = details.get("device")
 
             for finding in smart_findings:
@@ -87,6 +100,7 @@ def analyze_test_run(test_run):
 
             findings.extend(smart_findings)
 
+    # Jos testikerrassa ei ollut yhtään tuettua testiä, palautetaan UNKNOWN-yhteenveto
     if analyzed_tests == 0:
         return {
             "run_id": test_run.get("run_id"),
@@ -98,7 +112,7 @@ def analyze_test_run(test_run):
             "findings": []
         }
 
-    # Tehdään yhteenveto havaintojen perusteella
+    # Muodostetaan kokonaistila tulosten vakavuuden perusteella
     if any(item["severity"] == "FAIL" for item in findings):
         diagnosis_status = "FAIL"
 
@@ -111,6 +125,7 @@ def analyze_test_run(test_run):
     else:
         diagnosis_status = "NO_FINDINGS"
 
+    # Palautetaan koko testikerran yhteenveto ilman yksittäisten testien raakadataa
     return {
         "run_id": test_run.get("run_id"),
         "status": diagnosis_status,
@@ -130,8 +145,12 @@ def analyze_cpu_stress(status, message, details):
     # Haetaan mittaustiedot
     exit_code = details.get("exit_code")
     cpu_average = details.get("cpu_average_percent")
+
+    # Haetaan lämpötila-antureiden arvot ja mittauksen virheilmoitukset
     temperature_sensors = details.get("temperature_sensors") or {}
     monitoring_errors = details.get("monitoring_errors") or []
+
+    # Merkitään, oliko lämpötilaseuranta ylipäätään käytettävissä
     temperature_monitoring_available = details.get(
         "temperature_monitoring_available",
         False
@@ -139,11 +158,17 @@ def analyze_cpu_stress(status, message, details):
 
     # Haetaan cpu:n kellotaajuuden mittaustiedot
     cpu_frequency_summary = details.get("cpu_frequency_summary_mhz") or {}
+
+    # Merkitään erikseen, voitiinko kellotaajuusluvunmittaus suorittaa
     cpu_frequency_monitoring_available = details.get("cpu_frequency_monitoring_available") is True
 
     # Haetaan lämpökuristuksen mittaustiedot
     thermal_throttling_counters_available = details.get("thermal_throttling_counters_available") is True
+
+    # Merkitään, havaittiinko testin aikana todellista lämpökuristusta
     thermal_throttling_detected = details.get("thermal_throttling_detected_during_test") is True
+
+    # Säilytetään lämpökuristuksen laskuriarvojen muutos diagnoosin evidenssinä
     thermal_throttling_changes = details.get("thermal_throttling_changes") or {}
 
     # Tarkistetaan suoritettiinko varsinainen rasitustesti
@@ -156,8 +181,10 @@ def analyze_cpu_stress(status, message, details):
     if not isinstance(thermal_throttling_changes, dict):
         thermal_throttling_changes = {}
 
-    # Jos stress ng ilmoitti kuormitustyöprosessin epäonnistumisesta
+    # Muodostetaan testituloksen perusteella havainto vakavimmasta tilasta
+    # Jos stress-ng ilmoitti kuormitustyöprosessin epäonnistumisesta
     if status == "FAIL":
+        # Lisätään vakava havainto prosessorin epäonnistuneesta rasitustestistä
         findings.append({
             "component": "CPU",
             "severity": "FAIL",
@@ -297,6 +324,8 @@ def analyze_cpu_stress(status, message, details):
             }
         })
 
+    # Jos mittausvirheitä on tai lämpötila-antureita ei ollut saatavilla,
+    # seurannan puutteellisuus merkitään erilliseksi havaintoksi
     if test_was_run and (
         monitoring_errors or not temperature_monitoring_available
     ):
@@ -318,22 +347,29 @@ def analyze_cpu_stress(status, message, details):
 
     # Tallennetaan CPU:n mittaustiedot havaintojen taustatiedoiksi
     for finding in findings:
+        # Lisää lämpö- ja kellotaajuustiedot vain CPU-komponentille
         if finding["component"] == "CPU":
+            # Säilytetään lämpötila-antureiden mittausarvot havainnon evidenssinä
             finding["evidence"]["temperature_sensors"] = (
                 temperature_sensors
             )
+
+            # Säilytetään CPU:n kellotaajuusyhteenveto havainnon evidenssinä
             finding["evidence"]["cpu_frequency_summary_mhz"] = (
                 cpu_frequency_summary
             )
+
+            # Merkitään, havaittiinko lämpökuristus rasitustestin aikana
             finding["evidence"]["thermal_throttling_detected"] = (
                 thermal_throttling_detected
             )
+
+            # Säilytetään lämpökuristuksen laskureiden muutokset
             finding["evidence"]["thermal_throttling_changes"] = (
                 thermal_throttling_changes
             )
 
     return findings
-
 
 # Akun kuntotestin tulosten analysointi
 def analyze_battery_test(status, message, details):
@@ -341,8 +377,10 @@ def analyze_battery_test(status, message, details):
 
     # Akun puuttuminen ei tarkoita laitteistovikaa.
     if details.get("battery_present") is not True:
+        # Jos akku ei ole asennettu, akun analyysia ei tehdä
         return findings
 
+    # Haetaan akun kunnon prosentti erillisenä, jotta se voidaan käyttää suoraan arvioinnissa
     health_percent = details.get("health_percent")
 
     # Varmistetaan hälytyslistojen oikea tyyppi.
@@ -358,10 +396,12 @@ def analyze_battery_test(status, message, details):
     measurement_warnings = get_alert_list("measurement_warnings")
     monitoring_warnings = get_alert_list("monitoring_warnings")
 
+    # Varmistetaan, että ulkoisten virtalähteiden tiedot ovat listamuotoisia
     external_power_sources = details.get("external_power_sources")
     if not isinstance(external_power_sources, list):
         external_power_sources = []
 
+    # Varmistetaan, että seurantatiedot ovat sanakirjan muotoisia
     monitoring = details.get("monitoring")
     if not isinstance(monitoring, dict):
         monitoring = {}
@@ -466,11 +506,14 @@ def analyze_battery_test(status, message, details):
         shutdown_risk_alerts
     ))
 
+    # Jos testi ilmoittaa PASS-tilan mutta sisältää hälytyksiä,
+    # testiä ei pidetä täysin normaalina
     if status == "PASS" and has_alerts:
         status = "WARNING"
 
     # Kaikki akun tarkistukset onnistuivat.
     if status == "PASS":
+        # Palautetaan tyhjä havaintolista, koska virheitä ei löytynyt
         return findings
 
     # Mahdolliset syyt ja suositukset muodostetaan havaintojen mukaan.
@@ -486,9 +529,11 @@ def analyze_battery_test(status, message, details):
 
     # Akun kapasiteetin heikkeneminen.
     if health_percent is not None and health_percent < 90:
+        # Alhainen kunto lisää kapasiteetin heikkenemiseen liittyviä mahdollisia syitä
         possible_causes.append(
             "Akun täysi kapasiteetti on pienentynyt alkuperäisestä."
         )
+        # Alhaisen kunnon yhteydessä suositellaan akun vaihtamista vain tarpeen mukaan
         recommendations.append(
             "Harkitse akun vaihtamista, jos käyttöaika on selvästi lyhentynyt."
         )
@@ -546,6 +591,7 @@ def analyze_battery_test(status, message, details):
 
     # Vakava akun terveystilan ongelma.
     if status == "FAIL":
+        # Vakava akun tila muodostetaan omaksi erilliseksi FAIL-havainnoksi
         findings.append({
             "component": "Battery",
             "severity": "FAIL",
@@ -570,6 +616,7 @@ def analyze_battery_test(status, message, details):
     # Akun kapasiteetissa, lämpötilassa, latauksessa tai purkautumisessa
     # havaittiin poikkeama.
     if status == "WARNING":
+        # Kaikki akun poikkeavat hälytykset yhdistetään WARNING-havaintoon
         findings.append({
             "component": "Battery",
             "severity": "WARNING",
@@ -584,6 +631,7 @@ def analyze_battery_test(status, message, details):
 
     # Akun kuntotietoja ei saatu riittävästi.
     if status == "UNKNOWN":
+        # Riittämättömät mittausarvot muodostavat akun UNKNOWN-havainnon
         findings.append({
             "component": "Battery",
             "severity": "UNKNOWN",
@@ -631,12 +679,14 @@ def analyze_gpu_stress(status, message, details):
 
     # Tarkistetaan että lämpötila-arvot ovat kelvollisia
     def valid_number(value):
+        # Bool-arvot jätetään pois, vaikka ne periytyisivät kokonaisluvuista
         return (
             isinstance(value, (int, float))
             and not isinstance(value, bool)
             and math.isfinite(value)
         )
 
+    # Muutetaan epäkelpo tai puuttuva renderöijätieto arvoon None
     if not isinstance(renderer, str):
         renderer = None
 
@@ -651,6 +701,7 @@ def analyze_gpu_stress(status, message, details):
         "software"
     )
 
+    # Ohjelmistopohjainen renderöinti tunnistetaan renderer-nimen avainsanoilla
     is_software_renderer = (
         renderer is not None
         and any(
@@ -670,6 +721,7 @@ def analyze_gpu_stress(status, message, details):
 
     # Varsinaisen GPU-testin tuloksen analysointi
     if gpu_stress_status == "FAIL":
+        # Lisää GPU-testin epäonnistumisesta vakavan laitteistohavainnon
         findings.append({
             "component": "GPU",
             "severity": "FAIL",
@@ -689,6 +741,7 @@ def analyze_gpu_stress(status, message, details):
         })
 
     elif is_software_renderer:
+        # Ohjelmistopohjaisen renderöinnin tulosta ei pidetä laitteistokiihdytettynä
         findings.append({
             "component": "GPU",
             "severity": "UNKNOWN",
@@ -711,6 +764,7 @@ def analyze_gpu_stress(status, message, details):
         })
 
     elif gpu_stress_status == "WARNING":
+        # Testin keskeytyminen tai poikkeava lopetus merkitään WARNING-tasolle
         findings.append({
             "component": "GPU",
             "severity": "WARNING",
@@ -730,6 +784,7 @@ def analyze_gpu_stress(status, message, details):
         })
 
     elif gpu_stress_status == "UNKNOWN":
+        # Testin käynnistys- tai tulosongelma merkitään tuntemattomaksi
         findings.append({
             "component": "GPU",
             "severity": "UNKNOWN",
@@ -750,6 +805,7 @@ def analyze_gpu_stress(status, message, details):
 
     # Tuntematon testitila käsitellään UNKNOWN-tilana
     elif gpu_stress_status != "PASS":
+        # Tuntematon tilakoodi muotoillaan myös UNKNOWN-havainnoksi
         findings.append({
             "component": "GPU",
             "severity": "UNKNOWN",
@@ -776,6 +832,7 @@ def analyze_gpu_stress(status, message, details):
     test_was_run = duration is not None
 
     if not test_was_run:
+        # Jos testiä ei käynnistetty, lämpötilaseurantaa ei arvioida
         return findings
 
     # Haetaan GPU:n lämpötilaseurannan tulokset
@@ -809,10 +866,12 @@ def analyze_gpu_stress(status, message, details):
 
     # Käydään kaikki GPU:n lämpötila-anturit läpi
     for sensor_id, sensor in temperature_sensors.items():
+        # Jos anturin tieto ei ole sanakirja, se merkitään virheelliseksi
         if not isinstance(sensor, dict):
             invalid_sensors.append(sensor_id)
             continue
 
+        # Haetaan huipputila ja anturilta ilmoitetut raja-arvot
         peak = sensor.get("max_c")
         max_limit = sensor.get("max_limit_c")
         critical_limit = sensor.get("critical_limit_c")
@@ -864,6 +923,7 @@ def analyze_gpu_stress(status, message, details):
 
     # Kriittisen lämpötilarajan ylitys
     if critical_sensors:
+        # Kriittisen rajan ylittäneet anturit muodostavat FAIL-havainnot
         findings.append({
             "component": "GPU",
             "severity": "FAIL",
@@ -892,6 +952,7 @@ def analyze_gpu_stress(status, message, details):
 
     # Anturin ilmoittaman varoitusrajan ylitys
     if warning_sensors:
+        # Varoitusrajan ylittäneet anturit muodostavat WARNING-havainnot
         findings.append({
             "component": "GPU",
             "severity": "WARNING",
@@ -941,6 +1002,7 @@ def analyze_gpu_stress(status, message, details):
         )
 
     if coverage_problems:
+        # Mittauksen puutteet yhdistetään yhdeksi UNKNOWN-havainnoksi
         findings.append({
             "component": "GPU",
             "severity": "UNKNOWN",
@@ -970,13 +1032,16 @@ def analyze_gpu_stress(status, message, details):
 def analyze_gpu_memory_test(test_result):
     findings = []
 
+    # GPU-muistitestin päätiedot haetaan testituloksen yläosasta
     status = test_result.get("status", "UNKNOWN")
     message = test_result.get("message", "")
     details = test_result.get("details") or {}
 
+    # Muistitestin lisätiedot jätetään tyhjänä sanakirjana, jos ne puuttuvat
     if not isinstance(details, dict):
         details = {}
 
+    # Kootaan mittaus- ja suoritusarvot yhdeksi havaintoihin liitettäväksi evidenssiksi
     evidence = {
         "device": details.get("device"),
         "device_index": details.get("device_index"),
@@ -991,10 +1056,12 @@ def analyze_gpu_memory_test(test_result):
 
     # Testi onnistui
     if status == "PASS":
+        # PASS-tuloksesta ei muodosteta erillistä ongelmahavaintoa
         return findings
 
     # GPU-muistitestissä havaittiin virheitä
     if status == "FAIL":
+        # Lisätään vakava havainto, jos muistitesti löysi virheen
         findings.append({
             "component": "GPU",
             "severity": "FAIL",
@@ -1035,6 +1102,7 @@ def analyze_gpu_memory_test(test_result):
 
     # Testin tulosta ei voitu vahvistaa
     else:
+        # Muodostetaan UNKNOWN-havainto, kun tilaa ei tunnisteta luotettavasti
         findings.append({
             "component": "GPU",
             "severity": "UNKNOWN",
@@ -1068,15 +1136,19 @@ def analyze_temperature(status, message, details):
 
     # Varmistetaan että tiedot ovat oikean tyyppisiä
     if not isinstance(sensors, dict):
+        # Tuntematon mittausdata muutetaan tyhjäksi sanakirjaksi
         sensors = {}
 
     if not isinstance(warning_sensors, list):
+        # Varoitusantureita ei käytetä, jos niiden muoto on virheellinen
         warning_sensors = []
 
     if not isinstance(critical_sensors, list):
+        # Kriittisiä antureita ei käytetä, jos niiden muoto on virheellinen
         critical_sensors = []
 
     if not isinstance(errors, list):
+        # Yksittäinen virhe muutetaan yhden alkion listaksi
         errors = [str(errors)]
 
     # Kerätään havaittujen antureiden mittaustiedot
@@ -1094,6 +1166,7 @@ def analyze_temperature(status, message, details):
 
     # Kriittisen lämpötilarajan ylitys
     if status == "FAIL":
+        # Lisätään kriittinen havainto, kun lämpötilaraja on ylittynyt
         findings.append({
             "component": "Cooling",
             "severity": "FAIL",
@@ -1119,6 +1192,7 @@ def analyze_temperature(status, message, details):
 
     # Anturin ilmoittaman varoitusrajan ylitys
     if status == "WARNING" and warning_sensors:
+        # Lisätään varoitus vain, jos varmennettuja anturihavaintoja löytyy
         findings.append({
             "component": "Cooling",
             "severity": "WARNING",
@@ -1142,6 +1216,7 @@ def analyze_temperature(status, message, details):
 
     # Osa mittauksista epäonnistui eikä lämpötiloja voida arvioida kattavasti
     if status == "WARNING" and errors:
+        # Mittauksen osittainen epäonnistuminen merkitään erikseen
         findings.append({
             "component": "Cooling",
             "severity": "UNKNOWN",
@@ -1163,6 +1238,7 @@ def analyze_temperature(status, message, details):
         })
 
     elif status == "WARNING" and not warning_sensors and not errors:
+        # Tunnistamaton varoitus merkitään UNKNOWN-havaitoksi
         findings.append({
             "component": "Cooling",
             "severity": "UNKNOWN",
@@ -1184,6 +1260,7 @@ def analyze_temperature(status, message, details):
 
     # Lämpötilatietoja tai niiden arviointiin tarvittavia rajoja ei saatu
     elif status == "UNKNOWN":
+        # Lämpötilatietojen puuttuminen merkitään diagnoosiksi
         findings.append({
             "component": "Cooling",
             "severity": "UNKNOWN",
@@ -1208,11 +1285,13 @@ def analyze_temperature(status, message, details):
 
     return findings
 
+# RAM-muistitestin tulosten analysointi
 def analyze_memory_stress(status, message, details):
     findings = []
 
-    #  Jos ram testi epäonnistuu
+    # Jos RAM-testi epäonnistuu, muodostetaan vakava laitteistohavainto
     if status == "FAIL":
+        # Lisätään RAM-virheestä muistiin liittyvä vakava diagnostinen havainto
         findings.append({
             "component": "RAM",
             "severity": "FAIL",
@@ -1236,6 +1315,7 @@ def analyze_memory_stress(status, message, details):
 
     # Ram-testin varoitus ei yksin todista muistivikaa
     elif status == "WARNING":
+        # Lisätään varoitus testin keskeytymisestä tai epävakaudesta
         findings.append({
             "component": "RAM",
             "severity": "WARNING",
@@ -1255,6 +1335,7 @@ def analyze_memory_stress(status, message, details):
         })
 
     elif status == "UNKNOWN":
+        # Lisätään UNKNOWN-havainto, jos testitulosta ei voitu vahvistaa
         findings.append({
             "component": "RAM",
             "severity": "UNKNOWN",
@@ -1295,6 +1376,7 @@ def analyze_smart(status, message, details):
 
     # Jos testi ilmoitti levyn tilan epäonnistuneeksi
     if status == "FAIL":
+        # Lisätään tallennuslevyn vakava SMART-havainto
         findings.append({
             "component": "Storage",
             "severity": "FAIL",
@@ -1324,22 +1406,26 @@ def analyze_smart(status, message, details):
             and not isinstance(critical_warning, bool)
             and critical_warning != 0
         ):
+            # Lisätään kriittinen NVMe-varoitus erilliseen havaintotekstiin
             warnings.append(
                 "NVMe-levy ilmoitti kriittisestä varoituksesta"
             )
 
         # Tarkistetaan SMART-historian virhebitit
         if isinstance(exit_code, int) and exit_code >= 0:
+            # SMART-rivien ylitys bittijäljestä voidaan tunnistaa exit-koodista
             if exit_code & 32:
                 warnings.append(
                     "SMART-arvo on aiemmin ylittänyt raja-arvon"
                 )
 
+            # Virhelokin varoitus voidaan tunnistaa bittijäljellä 64
             if exit_code & 64:
                 warnings.append(
                     "Levyn virhelokissa on virhemerkintöjä"
                 )
 
+            # Itsetestihistorian varoitus voidaan tunnistaa bittijäljellä 128
             if exit_code & 128:
                 warnings.append(
                     "Levyn itsetestihistoriassa on virhemerkintöjä"
@@ -1466,7 +1552,6 @@ def analyze_smart(status, message, details):
     # Palautetaan havaitut ongelmat
     return findings
 
-
 # SMART-mittausarvojen tarkempi analysointi
 def analyze_smart_metrics(details):
     findings = []
@@ -1478,6 +1563,7 @@ def analyze_smart_metrics(details):
         ("Korjaamattomat sektorivirheet", details.get("ata_offline_uncorrectable"))
     ]
 
+    # Muodostetaan luettava sektorivirheluettelo vain positiivisista arvoista
     sector_issues = [
         f"{name}: {value}"
         for name, value in sector_values
@@ -1485,6 +1571,7 @@ def analyze_smart_metrics(details):
     ]
 
     if sector_issues:
+        # Lisätään sektorivirheistä erityinen varoitus
         findings.append({
             "component": "Storage",
             "severity": "WARNING",
@@ -1511,6 +1598,7 @@ def analyze_smart_metrics(details):
     media_errors = details.get("nvme_media_errors")
 
     if type(media_errors) is int and media_errors > 0:
+        # Lisätään NVMe-mediavirheiden varoitus
         findings.append({
             "component": "Storage",
             "severity": "WARNING",
@@ -1536,6 +1624,7 @@ def analyze_smart_metrics(details):
     percentage_used = details.get("nvme_percentage_used")
 
     if type(percentage_used) is int and percentage_used >= 100:
+        # Lisätään varoitus, kun SSD:n kulumisarvio on saavuttanut käyttöiän
         findings.append({
             "component": "Storage",
             "severity": "WARNING",
@@ -1565,6 +1654,7 @@ def analyze_smart_metrics(details):
         and type(spare_threshold) is int
         and available_spare <= spare_threshold
     ):
+        # Varakapasiteetin alitustesti muodostaa varoituksen, jos se on saavutettu
         findings.append({
             "component": "Storage",
             "severity": "WARNING",
@@ -1591,6 +1681,7 @@ def analyze_smart_metrics(details):
     critical_warning = details.get("nvme_critical_warning")
 
     if type(critical_warning) is int and critical_warning != 0:
+        # NVMe-kriittisen varoitusbittien lukema lisätään havaintoon
         findings.append({
             "component": "Storage",
             "severity": "WARNING",
