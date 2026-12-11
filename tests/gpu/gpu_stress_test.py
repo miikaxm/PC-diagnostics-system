@@ -462,10 +462,6 @@ def read_gpu_temperatures():
   drm_root = Path("/sys/class/drm")
   hwmon_root = Path("/sys/class/hwmon")
 
-  # Jos DRM-laitteita ei löydy, GPU-lämpötiloja ei voida lukea
-  if not drm_root.exists():
-    return readings, errors
-
   # Etsitään järjestelmän grafiikkalaitteet
   for card_path in sorted(
     drm_root.glob("card[0-9]*")
@@ -638,100 +634,118 @@ def read_gpu_temperatures():
           "emergency_limit_c": emergency_limit
         }
 
-  # NVIDIA-varmistus nvidia-smi-ohjelmalla
-  nvidia_cards = {
-    card_name: card
-    for card_name, card in gpu_cards.items()
-    if (
-      card["vendor"] == "0x10de"
-      or card["driver"].lower() == "nvidia"
-    )
-    and not any(
-      sensor.startswith(f"{card_name}/")
-      for sensor in readings
-    )
-  }
+    # Etsitään NVIDIA-laitteet PCI-väylän kautta
+  nvidia_pci_devices = {}
 
-  # Käytetään nvidia-smi:tä varalähteenä, jos NVIDIA-kortilta ei saatu hwmon-lukemia
-  if nvidia_cards:
-    nvidia_smi = shutil.which("nvidia-smi")
+  pci_root = Path("/sys/bus/pci/devices")
 
-    if nvidia_smi is not None:
-      try:
-        completed = subprocess.run(
-          [
-            nvidia_smi,
-            "--query-gpu=pci.bus_id,name,temperature.gpu",
-            "--format=csv,noheader,nounits"
-          ],
-          capture_output=True,
-          text=True,
-          timeout=3,
-          check=False
-        )
+  for pci_path in pci_root.glob("*"):
+    try:
+      vendor = (
+        pci_path / "vendor"
+      ).read_text(encoding="utf-8").strip().lower()
 
-        if completed.returncode == 0:
-          for row in csv.reader(
-            completed.stdout.splitlines()
-          ):
-            # Ohitetaan puutteelliset rivit
-            if len(row) < 3:
-              continue
+    except OSError:
+      continue
 
-            pci_id = normalize_pci_bus_id(row[0])
+    if vendor == "0x10de":
+      pci_id = normalize_pci_bus_id(pci_path.name)
+      nvidia_pci_devices[pci_id] = pci_path.name
 
-            matching_card = next(
-              (
-                card_name
-                for card_name, card in nvidia_cards.items()
-                if normalize_pci_bus_id(
-                  card["pci_id"]
-                ) == pci_id
-              ),
-              None
-            )
+  # Etsitään NVIDIA-ohjelma myös tavallisista asennuspaikoista
+  nvidia_smi = shutil.which("nvidia-smi")
 
-            if matching_card is None:
-              continue
+  if nvidia_smi is None:
+    for candidate in (
+      "/usr/bin/nvidia-smi",
+      "/bin/nvidia-smi",
+      "/usr/local/bin/nvidia-smi"
+    ):
+      if (
+        Path(candidate).is_file()
+        and os.access(candidate, os.X_OK)
+      ):
+        nvidia_smi = candidate
+        break
 
-            # Lämpötila-arvo voi olla tyhjä tai virheellisessä muodossa
-            try:
-              temperature = float(row[2].strip())
+  # Luetaan NVIDIA-GPU:n lämpötila suoraan ajurilta
+  if nvidia_pci_devices and nvidia_smi is not None:
+    try:
+      completed = subprocess.run(
+        [
+          nvidia_smi,
+          "--query-gpu=pci.bus_id,name,temperature.gpu",
+          "--format=csv,noheader,nounits"
+        ],
+        capture_output=True,
+        text=True,
+        timeout=5,
+        check=False
+      )
 
-            except ValueError:
-              continue
+      if completed.returncode == 0:
+        for row in csv.reader(completed.stdout.splitlines()):
+          if len(row) < 3:
+            continue
 
-            if not -100 <= temperature <= 250:
-              continue
+          pci_id = normalize_pci_bus_id(row[0])
 
-            sensor_id = (
-              f"{matching_card}/nvidia-smi/gpu"
-            )
+          # Varmistetaan, että kyseessä on NVIDIA-laite
+          if pci_id not in nvidia_pci_devices:
+            continue
 
-            readings[sensor_id] = {
-              "card": matching_card,
-              "driver": "nvidia",
-              "hwmon": "nvidia-smi",
-              "sensor": "GPU temperature",
-              "source": "nvidia-smi",
-              "temperature_c": round(temperature, 2),
-              "max_limit_c": None,
-              "critical_limit_c": None
-            }
+          try:
+            temperature = float(row[2].strip())
+          except ValueError:
+            continue
 
-        else:
-          errors.append(
-            "nvidia-smi epäonnistui: "
-            f"{completed.stderr.strip()}"
+          if not -100 <= temperature <= 250:
+            continue
+
+          # Yhdistetään mittaus DRM-korttiin, jos mahdollista
+          matching_card = next(
+            (
+              card_name
+              for card_name, card in gpu_cards.items()
+              if normalize_pci_bus_id(
+                card["pci_id"]
+              ) == pci_id
+            ),
+            None
           )
 
-      except (OSError, subprocess.TimeoutExpired) as error:
+          if matching_card is None:
+            matching_card = (
+              "nvidia-"
+              + pci_id.replace(":", "-").replace(".", "-")
+            )
+
+          sensor_id = f"{matching_card}/nvidia-smi/gpu"
+
+          readings[sensor_id] = {
+            "card": matching_card,
+            "driver": "nvidia",
+            "hwmon": "nvidia-smi",
+            "sensor": "GPU temperature",
+            "source": "nvidia-smi",
+            "temperature_c": round(temperature, 2),
+            "max_limit_c": None,
+            "critical_limit_c": None,
+            "emergency_limit_c": None
+          }
+
+      else:
         errors.append(
-          f"nvidia-smi-lämpötilalukeminen: {error}"
+          "nvidia-smi epäonnistui: "
+          f"{completed.stderr.strip()}"
         )
 
-  return readings, errors
+    except (OSError, subprocess.SubprocessError) as error:
+      errors.append(
+        f"nvidia-smi-lämpötilalukeminen: {error}"
+      )
 
+  return readings, errors
 
 # Kerätään lämpötilanäytteet GPU-testin aikana
 def monitor_gpu_temperatures(

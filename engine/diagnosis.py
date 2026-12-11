@@ -990,12 +990,6 @@ def analyze_gpu_stress(status, message, details):
             "Osa GPU:n lämpötilamittauksista epäonnistui."
         )
 
-    if sensors_without_limits:
-        coverage_problems.append(
-            "Kaikille lämpötila-antureille ei ollut saatavilla "
-            "arviointiin tarvittavia raja-arvoja."
-        )
-
     if invalid_sensors:
         coverage_problems.append(
             "Osasta lämpötila-antureita saatiin virheellisiä mittausarvoja."
@@ -1011,8 +1005,7 @@ def analyze_gpu_stress(status, message, details):
             "possible_causes": [
                 "Grafiikka-ajuri ei tarjoa kaikkia lämpötilatietoja",
                 "Näytönohjaimen lämpötila-antureita ei tueta",
-                "Lämpötila-anturin lukeminen epäonnistui",
-                "Anturi ei ilmoittanut lämpötilan arviointiin tarvittavia raja-arvoja"
+                "Lämpötila-anturin lukeminen epäonnistui"
             ],
             "recommendations": [
                 "Tarkista näytönohjaimen ajurin lämpötilaseurantatuki",
