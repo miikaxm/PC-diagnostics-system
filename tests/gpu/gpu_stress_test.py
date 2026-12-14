@@ -634,10 +634,10 @@ def read_gpu_temperatures():
           "emergency_limit_c": emergency_limit
         }
 
-    # Etsitään NVIDIA-laitteet PCI-väylän kautta
-  nvidia_pci_devices = {}
-
+  # NVIDIA-varmistus nvidia-smi-ohjelmalla
+  # Etsitään NVIDIA-laitteet suoraan PCI-väylältä
   pci_root = Path("/sys/bus/pci/devices")
+  nvidia_pci_devices = set()
 
   for pci_path in pci_root.glob("*"):
     try:
@@ -649,10 +649,11 @@ def read_gpu_temperatures():
       continue
 
     if vendor == "0x10de":
-      pci_id = normalize_pci_bus_id(pci_path.name)
-      nvidia_pci_devices[pci_id] = pci_path.name
+      nvidia_pci_devices.add(
+        normalize_pci_bus_id(pci_path.name)
+      )
 
-  # Etsitään NVIDIA-ohjelma myös tavallisista asennuspaikoista
+  # Etsitään nvidia-smi
   nvidia_smi = shutil.which("nvidia-smi")
 
   if nvidia_smi is None:
@@ -668,82 +669,104 @@ def read_gpu_temperatures():
         nvidia_smi = candidate
         break
 
-  # Luetaan NVIDIA-GPU:n lämpötila suoraan ajurilta
-  if nvidia_pci_devices and nvidia_smi is not None:
-    try:
-      completed = subprocess.run(
-        [
-          nvidia_smi,
-          "--query-gpu=pci.bus_id,name,temperature.gpu",
-          "--format=csv,noheader,nounits"
-        ],
-        capture_output=True,
-        text=True,
-        timeout=5,
-        check=False
+  # Luetaan NVIDIA-GPU:n lämpötila
+  if nvidia_pci_devices:
+    if nvidia_smi is None:
+      errors.append(
+        "NVIDIA-GPU havaittiin, mutta nvidia-smi-ohjelmaa "
+        "ei löytynyt"
       )
 
-      if completed.returncode == 0:
-        for row in csv.reader(completed.stdout.splitlines()):
-          if len(row) < 3:
-            continue
-
-          pci_id = normalize_pci_bus_id(row[0])
-
-          # Varmistetaan, että kyseessä on NVIDIA-laite
-          if pci_id not in nvidia_pci_devices:
-            continue
-
-          try:
-            temperature = float(row[2].strip())
-          except ValueError:
-            continue
-
-          if not -100 <= temperature <= 250:
-            continue
-
-          # Yhdistetään mittaus DRM-korttiin, jos mahdollista
-          matching_card = next(
-            (
-              card_name
-              for card_name, card in gpu_cards.items()
-              if normalize_pci_bus_id(
-                card["pci_id"]
-              ) == pci_id
-            ),
-            None
-          )
-
-          if matching_card is None:
-            matching_card = (
-              "nvidia-"
-              + pci_id.replace(":", "-").replace(".", "-")
-            )
-
-          sensor_id = f"{matching_card}/nvidia-smi/gpu"
-
-          readings[sensor_id] = {
-            "card": matching_card,
-            "driver": "nvidia",
-            "hwmon": "nvidia-smi",
-            "sensor": "GPU temperature",
-            "source": "nvidia-smi",
-            "temperature_c": round(temperature, 2),
-            "max_limit_c": None,
-            "critical_limit_c": None,
-            "emergency_limit_c": None
-          }
-
-      else:
-        errors.append(
-          "nvidia-smi epäonnistui: "
-          f"{completed.stderr.strip()}"
+    else:
+      try:
+        completed = subprocess.run(
+          [
+            nvidia_smi,
+            "--query-gpu=pci.bus_id,name,temperature.gpu",
+            "--format=csv,noheader,nounits"
+          ],
+          capture_output=True,
+          text=True,
+          timeout=5,
+          check=False
         )
 
-    except (OSError, subprocess.SubprocessError) as error:
-      errors.append(
-        f"nvidia-smi-lämpötilalukeminen: {error}"
-      )
+        if completed.returncode == 0:
+          for row in csv.reader(
+            completed.stdout.splitlines()
+          ):
+            if len(row) < 3:
+              continue
+
+            pci_id = normalize_pci_bus_id(row[0])
+
+            if pci_id not in nvidia_pci_devices:
+              continue
+
+            try:
+              temperature = float(row[2].strip())
+
+            except ValueError:
+              continue
+
+            if not -100 <= temperature <= 250:
+              continue
+
+            matching_card = next(
+              (
+                card_name
+                for card_name, card in gpu_cards.items()
+                if normalize_pci_bus_id(
+                  card["pci_id"]
+                ) == pci_id
+              ),
+              None
+            )
+
+            # Ei tallenneta samaa GPU:ta kahdesti
+            if (
+              matching_card is not None
+              and any(
+                sensor.startswith(f"{matching_card}/")
+                for sensor in readings
+              )
+            ):
+              continue
+
+            # Käytetään PCI-tunnusta, jos DRM-korttia
+            # ei löydy
+            if matching_card is None:
+              matching_card = (
+                "nvidia-"
+                + pci_id.replace(":", "-").replace(".", "-")
+              )
+
+            sensor_id = (
+              f"{matching_card}/nvidia-smi/gpu"
+            )
+
+            readings[sensor_id] = {
+              "card": matching_card,
+              "driver": "nvidia",
+              "hwmon": "nvidia-smi",
+              "sensor": "GPU temperature",
+              "source": "nvidia-smi",
+              "temperature_c": round(temperature, 2),
+              "max_limit_c": None,
+              "critical_limit_c": None,
+              "emergency_limit_c": None
+            }
+
+        else:
+          errors.append(
+            "nvidia-smi epäonnistui: "
+            f"{completed.stderr.strip()}"
+          )
+
+      except (OSError, subprocess.SubprocessError) as error:
+        errors.append(
+          f"nvidia-smi-lämpötilalukeminen: {error}"
+        )
 
   return readings, errors
 
@@ -1248,37 +1271,34 @@ def run_gpu_stress_test(duration_seconds=300):
     raise
 
   finally:
-    try:
-      # Suoritetaan GPU-muistitesti, jos käyttäjä ei keskeyttänyt testejä
-      if not user_interrupted:
-        result["details"]["gpu_memory_test"] = (
-          run_gpu_memory_test()
-        )
+    # Pysäytetään lämpötilaseuranta rasitustestin jälkeen
+    temperature_stop.set()
 
-    finally:
-      # Pysäytetään GPU-lämpötilojen seuranta
-      temperature_stop.set()
+    if temperature_monitor is not None:
+      temperature_monitor.join()
 
-      # Odotetaan seurantasäikeen päättymistä
-      if temperature_monitor is not None:
-        temperature_monitor.join(timeout=5)
+    # Lasketaan lämpötilojen yhteenveto
+    temperature_summary = summarize_gpu_temperature_samples(
+      temperature_samples
+    )
 
-      # Lasketaan lämpötilojen yhteenveto
-      temperature_summary = summarize_gpu_temperature_samples(
+    # Tallennetaan lämpötilamittaukset testin tuloksiin
+    result["details"].update({
+      "temperature_monitoring_available": bool(
+        temperature_summary
+      ),
+      "temperature_monitoring_interval_seconds": 2,
+      "temperature_monitoring_sample_count": len(
         temperature_samples
-      )
+      ),
+      "temperature_sensors": temperature_summary,
+      "temperature_monitoring_errors": temperature_errors
+    })
 
-      # Tallennetaan lämpötilamittaukset testin tuloksiin
-      result["details"].update({
-        "temperature_monitoring_available": bool(
-          temperature_summary
-        ),
-        "temperature_monitoring_interval_seconds": 2,
-        "temperature_monitoring_sample_count": len(
-          temperature_samples
-        ),
-        "temperature_sensors": temperature_summary,
-        "temperature_monitoring_errors": temperature_errors
-      })
+    # Suoritetaan GPU-muistitesti vain kerran
+    if not user_interrupted:
+      result["details"]["gpu_memory_test"] = (
+        run_gpu_memory_test()
+      )
   
   return combine_gpu_test_results(result)
