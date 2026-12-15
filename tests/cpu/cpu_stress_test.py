@@ -227,13 +227,17 @@ def run_cpu_stress_test(duration_seconds=300):
 
   # Lista rasitustestin aikaisille mittauksille
   samples = []
+
   # Lista mittauksen aikana löytyneille virheille
   monitoring_errors = []
   temperature_monitoring_available = False
+
   # Luetaan lämpökuristuksen laskurit ennen testiä
   throttling_before = read_cpu_throttling()
+
   # Tapahtuma jolla seurantasäikeen suoritus lopetetaan
   stop_monitoring = threading.Event()
+
   # Alustetaan CPU:n seurantaan käytettävä säie
   monitor_thread = None
 
@@ -324,6 +328,7 @@ def run_cpu_stress_test(duration_seconds=300):
         "CPU-rasitustesti valmistui ilman "
         "stress-ng:n ilmoittamia virheitä."
       )
+
     # Paluuarvo 2 tarkoittaa että kuormitustyö epäonnistui
     elif process.returncode == 2:
       result["status"] = "FAIL"
@@ -331,6 +336,7 @@ def run_cpu_stress_test(duration_seconds=300):
         "stress-ng ilmoitti kuormitustyöprosessin "
         "epäonnistumisesta."
       )
+
     # Paluuarvot 3–7 kertovat poikkeavasta testin suorituksesta
     elif process.returncode in (3, 4, 5, 6, 7):
       result["status"] = "WARNING"
@@ -339,6 +345,8 @@ def run_cpu_stress_test(duration_seconds=300):
         f"(paluuarvo {process.returncode}). "
         "Tarkista testin tuloste."
       )
+
+    # Muulloin annetaan tilaksi UNKNOWN ja ilmoitetaan ettei tulosta voitu määrittää
     else:
       result["status"] = "UNKNOWN"
       result["message"] = (
@@ -359,6 +367,7 @@ def run_cpu_stress_test(duration_seconds=300):
     result["status"] = "WARNING"
     result["message"] = "CPU-testi ylitti aikarajan"
 
+    # Päivitetään tiedot
     result["details"].update({
       "duration_seconds": round(time.monotonic() - start_time, 2),
       "exit_code": process.returncode,
